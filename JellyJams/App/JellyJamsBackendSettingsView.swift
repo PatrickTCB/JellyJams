@@ -118,12 +118,35 @@ struct JellyJamsBackendSettingsView: View {
     var body: some View {
         NavigationStack(path: $navigator.path) {
             List {
+                #if os(tvOS)
+                // The same tvOS treatment as ``SettingsView``: the title scrolls
+                // as a header and Done is a focusable row beneath it. tvOS scrolls
+                // by moving focus and cannot reach toolbar items from the list, so
+                // a focusable row at the top is what lets the listener scroll back
+                // up and dismiss; the focusable rows below (down to Banned items)
+                // are what let it scroll all the way down.
+                Section {
+                    Button("Done") { dismiss() }
+                } header: {
+                    Text("Jelly Jams Backend")
+                        .font(.largeTitle.bold())
+                        .textCase(nil)
+                }
+                #endif
                 addressSection
                 serverPlaylistSection
                 limitsSection
                 infiniteQueueSection
                 bansSection
             }
+            #if os(tvOS)
+            .toolbarVisibility(.hidden, for: .navigationBar)
+            // Inset the rows from the sheet's edge and let the focus lift draw
+            // past the list's bounds so a highlighted row's rounded corners are
+            // not clipped (see ``SettingsView``).
+            .padding(.horizontal, 40)
+            .scrollClipDisabled(true)
+            #else
             .navigationTitle("Jelly Jams Backend")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -133,6 +156,7 @@ struct JellyJamsBackendSettingsView: View {
                     Button("Done") { dismiss() }
                 }
             }
+            #endif
             .alert("Sign out of the Jelly Jams Backend?", isPresented: $isConfirmingSignOut) {
                 Toggle("Also delete my account on the backend", isOn: $alsoDeletesAccount)
                 Button("Sign Out", role: .destructive) { signOut() }
@@ -164,8 +188,11 @@ struct JellyJamsBackendSettingsView: View {
         }
         .environment(navigator)
         #if os(tvOS)
-        .frame(minWidth:1280, idealWidth: 1920, minHeight: 720, idealHeight: 1080)
-        .padding()
+        // Stay shorter than the 1080pt screen so the list's scroll viewport does
+        // not run past the bottom edge — that overflow is what hid the last rows
+        // (Banned items) and made them impossible to scroll to. No outer padding:
+        // it would push the viewport past the bottom again.
+        .frame(minWidth: 1280, idealWidth: 1920, minHeight: 720, idealHeight: 1000)
         #else
         .frame(minWidth: 300, minHeight: 420, idealHeight: 800)
         #endif

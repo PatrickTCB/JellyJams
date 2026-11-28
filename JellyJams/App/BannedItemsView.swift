@@ -27,7 +27,9 @@ struct BannedItemsView: View {
 
     var body: some View {
         content
+            #if !os(tvOS)
             .navigationTitle("Bans")
+            #endif
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #else
@@ -66,7 +68,20 @@ struct BannedItemsView: View {
             #if os(iOS)
             List { sections }
             #else
-            List(selection: $selection) { sections }
+            List(selection: $selection) {
+                #if os(tvOS)
+                // The stack hides the navigation bar on tvOS, so the title rides
+                // the scrolling content like the library screens — see
+                // ``JellyJamsBackendSettingsView``. The remote's Menu button pops
+                // back to the backend settings.
+                Section {} header: {
+                    Text("Bans")
+                        .font(.largeTitle.bold())
+                        .textCase(nil)
+                }
+                #endif
+                sections
+            }
             #endif
         } else if bans.isLoading {
             ProgressView()
