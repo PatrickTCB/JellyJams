@@ -23,8 +23,6 @@ struct SearchView: View {
                     }
                 } header: {
                     Text("Lyric Matches")
-                } footer: {
-                    Text("Songs with lyrics matching your search.")
                 }
             }
             if !results.songs.isEmpty {
