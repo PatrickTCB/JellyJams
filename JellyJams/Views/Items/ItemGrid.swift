@@ -32,6 +32,7 @@ struct ItemGrid: View {
                         ForEach(model.items) { item in
                             cell(for: item)
                                 .buttonStyle(.plain)
+                                .itemContextMenu(for: item)
                                 .task(id: model.settledLoads) { await model.loadMoreIfNeeded(item) }
                         }
                     }

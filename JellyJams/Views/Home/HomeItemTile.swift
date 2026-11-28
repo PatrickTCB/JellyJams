@@ -23,6 +23,7 @@ struct HomeItemTile: View {
             }
         }
         .buttonStyle(.plain)
+        .itemContextMenu(for: item)
         .frame(width: Self.width)
         .remotePlayAction(playAction)
     }

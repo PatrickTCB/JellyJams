@@ -90,6 +90,7 @@ struct SimilarItemsSection: View {
                                 ItemGridCell(item: suggestion)
                             }
                             .buttonStyle(.plain)
+                            .itemContextMenu(for: suggestion)
                             .remoteFocusWrapItem(onWrapDown)
                         }
                     }

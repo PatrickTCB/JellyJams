@@ -68,6 +68,5 @@ struct ItemGridCell: View {
             }
         }
         .contentShape(Rectangle())
-        .itemContextMenu(for: item)
     }
 }

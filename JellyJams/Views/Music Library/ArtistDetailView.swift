@@ -124,6 +124,7 @@ struct ArtistDetailView: View {
                         ItemGridCell(item: album)
                     }
                     .buttonStyle(.plain)
+                    .itemContextMenu(for: album)
                     .remotePlayAction(playAction(for: album))
                     .remoteFocusWrapItem(isFocusBottom && album.id == albums.last?.id ? { isTopFocused = true } : nil)
                 }

@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Right-click (macOS) and long-press (iOS / iPadOS) actions for a library
-/// collection tile — album, artist, playlist or genre.
+/// Right-click (macOS) and long-press (iOS / iPadOS / tvOS) actions for a
+/// library collection tile — album, artist, playlist or genre.
 ///
 /// The item's songs are resolved lazily, only once an action is chosen, so a
 /// grid of hundreds of tiles costs no extra requests.
@@ -245,7 +245,13 @@ struct ItemContextMenu: ViewModifier {
 
 extension View {
     /// Adds the shared library item actions as a context menu (right-click on
-    /// macOS, long-press on iOS and iPadOS).
+    /// macOS, long-press on iOS, iPadOS and tvOS).
+    ///
+    /// Apply this to the `Button` / `NavigationLink` itself, never to its
+    /// label: on tvOS a menu attached inside the label leaves the button
+    /// unaware of the long press, so releasing the press fires the button's
+    /// action as well as opening the menu. Outside, the long press belongs to
+    /// the menu alone — the arrangement ``TrackRow`` uses for songs.
     func itemContextMenu(for item: BaseItemDto) -> some View {
         modifier(ItemContextMenu(item: item))
     }
