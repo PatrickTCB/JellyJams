@@ -364,85 +364,43 @@ final class LibraryRepositoryTests: XCTestCase {
         XCTAssertFalse(results.isEmpty)
     }
 
-    /// Typing a genre name matches no track title, so the albums and songs
-    /// tagged with the matched genre are folded into the results.
-    func testSearchFoldsGenreTaggedAlbumsAndSongsIntoTheResults() async throws {
+    /// A genre name matches the genre, not track titles — and search no
+    /// longer folds the genre's contents into the song/album lists. The
+    /// genre chip is the result; browsing it is a tap away. (Typing a vibe
+    /// to get music is Text to Tunes' job, not search's.)
+    func testSearchDoesNotFoldGenreContentsIntoSongsAndAlbums() async throws {
         URLProtocolStub.handler = { [recorder] request in
             recorder.record(request)
             let recorded = RecordedRequest(request)
             if recorded.path == "/jellyfin/Genres" {
                 return (try emptyResponse(for: request, statusCode: 200), itemsPayload([("genre-1", "MusicGenre")]))
             }
-            guard !recorded.values(for: "genreIds").isEmpty else {
-                // Nothing in the library is *named* "shoegaze".
-                return (try emptyResponse(for: request, statusCode: 200), emptyItemsPayload)
-            }
-            let type = recorded.values(for: "includeItemTypes").first ?? "Audio"
-            return (try emptyResponse(for: request, statusCode: 200), itemsPayload([("tagged-" + type, type)]))
+            return (try emptyResponse(for: request, statusCode: 200), emptyItemsPayload)
         }
 
         let results = try await TestFixtures.stubbedRepository().search(term: "shoegaze")
 
         XCTAssertEqual(results.genres.compactMap(\.id), ["genre-1"])
-        XCTAssertEqual(results.albums.compactMap(\.id), ["tagged-MusicAlbum"])
-        XCTAssertEqual(results.songs.compactMap(\.id), ["tagged-Audio"])
-
-        let foldIn = recorder.all.filter { !$0.values(for: "genreIds").isEmpty }
-        XCTAssertEqual(foldIn.count, 2, "Only albums and songs are folded in")
-        XCTAssertEqual(Set(foldIn.flatMap { $0.values(for: "genreIds") }), ["genre-1"])
+        XCTAssertTrue(results.albums.isEmpty)
+        XCTAssertTrue(results.songs.isEmpty)
+        XCTAssertEqual(recorder.all.count, 4, "One request per section, no fold-in round trip")
+        XCTAssertTrue(recorder.all.allSatisfy { $0.values(for: "genreIds").isEmpty })
     }
 
-    func testSearchSkipsTheFoldInWhenNoGenreMatches() async throws {
+    /// Albums and songs are name-sorted so a later page reliably continues
+    /// the first — the precondition for paging them with "More results".
+    func testSearchNameSortsAlbumsAndSongsForStablePaging() async throws {
         URLProtocolStub.handler = { [recorder] request in
             recorder.record(request)
             return (try emptyResponse(for: request, statusCode: 200), emptyItemsPayload)
         }
 
-        _ = try await TestFixtures.stubbedRepository().search(term: "portishead")
+        _ = try await TestFixtures.stubbedRepository().search(term: "x")
 
-        XCTAssertEqual(recorder.all.count, 4, "A term matching no genre costs one round trip")
-    }
-
-    /// An album matching both the term and the genre must appear once, and name
-    /// matches lead — an exact title is what the user most likely meant.
-    func testSearchKeepsNameMatchesFirstAndDropsDuplicateGenreMatches() async throws {
-        URLProtocolStub.handler = { request in
-            let recorded = RecordedRequest(request)
-            if recorded.path == "/jellyfin/Genres" {
-                return (try emptyResponse(for: request, statusCode: 200), itemsPayload([("genre-1", "MusicGenre")]))
-            }
-            guard recorded.values(for: "includeItemTypes") == ["MusicAlbum"] else {
-                return (try emptyResponse(for: request, statusCode: 200), emptyItemsPayload)
-            }
-            let payload = recorded.values(for: "genreIds").isEmpty
-                ? itemsPayload([("album-both", "MusicAlbum")])
-                : itemsPayload([("album-genre", "MusicAlbum"), ("album-both", "MusicAlbum")])
-            return (try emptyResponse(for: request, statusCode: 200), payload)
-        }
-
-        let results = try await TestFixtures.stubbedRepository().search(term: "x")
-
-        XCTAssertEqual(results.albums.compactMap(\.id), ["album-both", "album-genre"])
-    }
-
-    /// A broad term like "rock" can match many genres; the fold-in is capped so
-    /// the follow-up request stays a sensible length.
-    func testSearchFoldsInAtMostFiveMatchedGenres() async throws {
-        let genreIds = (1 ... 8).map { "genre-\($0)" }
-        URLProtocolStub.handler = { [recorder] request in
-            recorder.record(request)
-            let payload = RecordedRequest(request).path == "/jellyfin/Genres"
-                ? itemsPayload(genreIds.map { ($0, "MusicGenre") })
-                : emptyItemsPayload
-            return (try emptyResponse(for: request, statusCode: 200), payload)
-        }
-
-        _ = try await TestFixtures.stubbedRepository().search(term: "rock")
-
-        let foldIn = recorder.all.filter { !$0.values(for: "genreIds").isEmpty }
-        XCTAssertEqual(foldIn.count, 2)
-        for request in foldIn {
-            XCTAssertEqual(request.values(for: "genreIds"), Array(genreIds.prefix(5)))
+        for type in ["MusicAlbum", "Audio"] {
+            let request = try XCTUnwrap(recorder.all.first { $0.values(for: "includeItemTypes") == [type] })
+            XCTAssertEqual(request.values(for: "sortBy"), ["SortName"])
+            XCTAssertEqual(request.values(for: "sortOrder"), ["Ascending"])
         }
     }
 
@@ -491,9 +449,10 @@ final class LibraryRepositoryTests: XCTestCase {
         XCTAssertEqual(results.lyricMatches.compactMap(\.id), ["lyric-1", "lyric-2"], "The backend's match order leads")
     }
 
-    /// Lyric matches are the top result, and a song that matched by both
-    /// lyrics and name is shown once — where it matched best.
-    func testLyricMatchesLeadTheSongsAndAppearOnlyOnce() async throws {
+    /// Lyric matches lead the screen, but the sections are independent
+    /// lenses: a song matched by both lyrics and name appears in both — the
+    /// song "Iron Maiden" can be a lyric match and a song match at once.
+    func testLyricMatchesAndSongMatchesAreIndependentLenses() async throws {
         URLProtocolStub.handler = { request in
             let recorded = RecordedRequest(request)
             if recorded.path == "/lyric-search" {
@@ -512,7 +471,7 @@ final class LibraryRepositoryTests: XCTestCase {
             .search(term: "x", lyricSearch: lyricDestination)
 
         XCTAssertEqual(results.lyricMatches.compactMap(\.id), ["song-1", "lyric-1"])
-        XCTAssertEqual(results.songs.compactMap(\.id), ["song-2"])
+        XCTAssertEqual(results.songs.compactMap(\.id), ["song-1", "song-2"], "song-1 stays in Songs too — no cross-section de-dup")
     }
 
     /// No backend configured is the ordinary search: nothing is asked of
@@ -588,34 +547,7 @@ final class LibraryRepositoryTests: XCTestCase {
         XCTAssertEqual(results.lyricMatches.compactMap(\.id), ["lyric-1"])
     }
 
-    /// The dedup runs after the genre fold-in, so a genre-tagged song that
-    /// also matched by lyrics is deduplicated too.
-    func testLyricMatchesAreDeduplicatedAgainstGenreFoldedSongsToo() async throws {
-        URLProtocolStub.handler = { request in
-            let recorded = RecordedRequest(request)
-            if recorded.path == "/lyric-search" {
-                return (try emptyResponse(for: request, statusCode: 200), self.lyricSearchPayload(["tagged-1"]))
-            }
-            if !recorded.values(for: "ids").isEmpty {
-                return (try emptyResponse(for: request, statusCode: 200), itemsPayload([("tagged-1", "Audio")]))
-            }
-            if recorded.path == "/jellyfin/Genres" {
-                return (try emptyResponse(for: request, statusCode: 200), itemsPayload([("genre-1", "MusicGenre")]))
-            }
-            if !recorded.values(for: "genreIds").isEmpty, recorded.values(for: "includeItemTypes") == ["Audio"] {
-                return (try emptyResponse(for: request, statusCode: 200), itemsPayload([("tagged-1", "Audio"), ("tagged-2", "Audio")]))
-            }
-            return (try emptyResponse(for: request, statusCode: 200), emptyItemsPayload)
-        }
-
-        let results = try await TestFixtures.stubbedRepository()
-            .search(term: "shoegaze", lyricSearch: lyricDestination)
-
-        XCTAssertEqual(results.lyricMatches.compactMap(\.id), ["tagged-1"])
-        XCTAssertEqual(results.songs.compactMap(\.id), ["tagged-2"])
-    }
-
-    /// The "More lyrics results" button's wider search: a brand new
+    /// The lyric widening behind "More results": a brand new
     /// `/lyric-search` asking for the given limit — not a re-run of the
     /// whole search — resolved in the backend's match order even though
     /// the Jellyfin server answered its ids query in its own order. As
@@ -730,6 +662,154 @@ final class LibraryRepositoryTests: XCTestCase {
         XCTAssertTrue(answer.hasMore)
     }
 
+    // MARK: - Search paging
+
+    /// A full page leaves room for more; a short one is the end. The flags
+    /// are what drive the "More results" button.
+    func testSearchFlagsSectionsWithMoreWhenAPageIsFull() async throws {
+        URLProtocolStub.handler = { request in
+            let recorded = RecordedRequest(request)
+            if recorded.values(for: "includeItemTypes") == ["Audio"] {
+                return (try emptyResponse(for: request, statusCode: 200), itemsPayload((1...40).map { (id: "song-\($0)", type: "Audio") }))
+            }
+            if recorded.values(for: "includeItemTypes") == ["MusicAlbum"] {
+                return (try emptyResponse(for: request, statusCode: 200), itemsPayload([(id: "album-1", type: "MusicAlbum"), (id: "album-2", type: "MusicAlbum")]))
+            }
+            return (try emptyResponse(for: request, statusCode: 200), emptyItemsPayload)
+        }
+
+        let results = try await TestFixtures.stubbedRepository().search(term: "x")
+
+        XCTAssertTrue(results.hasMoreSongs, "A full page of 40 may have more")
+        XCTAssertFalse(results.hasMoreAlbums, "Two albums out of 20 asked for is the end")
+        XCTAssertFalse(results.hasMoreGenres)
+        XCTAssertFalse(results.hasMoreArtists)
+        XCTAssertTrue(results.canLoadMore)
+    }
+
+    func testSearchWithEveryPageShortHasNothingMoreToLoad() async throws {
+        URLProtocolStub.handler = { request in
+            (try emptyResponse(for: request, statusCode: 200), emptyItemsPayload)
+        }
+
+        let results = try await TestFixtures.stubbedRepository().search(term: "x")
+
+        XCTAssertFalse(results.canLoadMore)
+    }
+
+    /// "More results" pages each live section from its loaded count, appends
+    /// the page, and leaves exhausted sections alone — no request for them.
+    func testMoreSearchResultsPagesEachSectionFromItsLoadedCount() async throws {
+        let current = LibraryRepository.SearchResults(
+            songs: [TestFixtures.item(id: "song-1"), TestFixtures.item(id: "song-2")],
+            hasMoreSongs: true
+        )
+        let recorder = RequestRecorder()
+        URLProtocolStub.handler = { [recorder] request in
+            recorder.record(request)
+            if RecordedRequest(request).values(for: "includeItemTypes") == ["Audio"] {
+                return (try emptyResponse(for: request, statusCode: 200), itemsPayload([(id: "song-3", type: "Audio")]))
+            }
+            return (try emptyResponse(for: request, statusCode: 200), emptyItemsPayload)
+        }
+
+        let next = await TestFixtures.stubbedRepository()
+            .moreSearchResults(term: "x", after: current, lyricLimit: 20)
+
+        XCTAssertEqual(next.songs.compactMap(\.id), ["song-1", "song-2", "song-3"])
+        XCTAssertFalse(next.hasMoreSongs, "A short page is the end")
+        let songRequest = try XCTUnwrap(recorder.all.first { $0.values(for: "includeItemTypes") == ["Audio"] })
+        XCTAssertEqual(songRequest.value(for: "startIndex"), "2", "The offset is the loaded count")
+        XCTAssertEqual(recorder.all.count, 1, "Exhausted sections and the backend-less lyric side cost nothing")
+    }
+
+    func testMoreSearchResultsWithEverythingExhaustedAsksNothing() async throws {
+        let current = LibraryRepository.SearchResults(songs: [TestFixtures.item(id: "song-1")])
+        let recorder = RequestRecorder()
+        URLProtocolStub.handler = { [recorder] request in
+            recorder.record(request)
+            return (try emptyResponse(for: request, statusCode: 200), emptyItemsPayload)
+        }
+
+        let next = await TestFixtures.stubbedRepository()
+            .moreSearchResults(term: "x", after: current, lyricLimit: 20)
+
+        XCTAssertEqual(next, current)
+        XCTAssertTrue(recorder.all.isEmpty)
+    }
+
+    /// The lyric side widens to the given limit and replaces the highlight,
+    /// while the song list stays untouched — no cross-section de-dup.
+    func testMoreSearchResultsWidensLyricsWithoutDedupingSongs() async throws {
+        let ids = (1...20).map { "song-\($0)" }
+        let current = LibraryRepository.SearchResults(
+            lyricMatches: [TestFixtures.item(id: "song-1")],
+            songs: [TestFixtures.item(id: "song-1"), TestFixtures.item(id: "song-2")],
+            hasMoreLyrics: true
+        )
+        let recorder = RequestRecorder()
+        URLProtocolStub.handler = { [recorder] request in
+            recorder.record(request)
+            let recorded = RecordedRequest(request)
+            if recorded.path == "/lyric-search" {
+                return (try emptyResponse(for: request, statusCode: 200), self.lyricSearchPayload(ids))
+            }
+            if !recorded.values(for: "ids").isEmpty {
+                return (try emptyResponse(for: request, statusCode: 200), itemsPayload(ids.map { (id: $0, type: "Audio") }))
+            }
+            return (try emptyResponse(for: request, statusCode: 200), emptyItemsPayload)
+        }
+
+        let next = await TestFixtures.stubbedRepository()
+            .moreSearchResults(term: "x", after: current, lyricLimit: 20, lyricSearch: lyricDestination)
+
+        XCTAssertEqual(next.lyricMatches.compactMap(\.id), ids)
+        XCTAssertEqual(next.songs.compactMap(\.id), ["song-1", "song-2"], "song-1 stays in Songs too")
+        XCTAssertTrue(next.hasMoreLyrics)
+        XCTAssertEqual(try XCTUnwrap(recorder.all.first { $0.path == "/lyric-search" }).value(for: "limit"), "20")
+    }
+
+    /// A failed page is silent: the loaded results stand and the section
+    /// stays live for a retry, rather than failing the screen.
+    func testMoreSearchResultsKeepsResultsWhenAPageFails() async throws {
+        let current = LibraryRepository.SearchResults(
+            songs: [TestFixtures.item(id: "song-1")],
+            hasMoreSongs: true
+        )
+        URLProtocolStub.handler = { request in
+            if RecordedRequest(request).values(for: "includeItemTypes") == ["Audio"] {
+                return (try emptyResponse(for: request, statusCode: 500), Data())
+            }
+            return (try emptyResponse(for: request, statusCode: 200), emptyItemsPayload)
+        }
+
+        let next = await TestFixtures.stubbedRepository()
+            .moreSearchResults(term: "x", after: current, lyricLimit: 20)
+
+        XCTAssertEqual(next.songs.compactMap(\.id), ["song-1"])
+        XCTAssertTrue(next.hasMoreSongs, "A failure is not exhaustion")
+    }
+
+    /// Pages are de-duped against their own section defensively, in case the
+    /// library shifted and a page overlaps what is already loaded.
+    func testMoreSearchResultsDedupesAPageAgainstItsOwnSection() async throws {
+        let current = LibraryRepository.SearchResults(
+            songs: [TestFixtures.item(id: "song-1")],
+            hasMoreSongs: true
+        )
+        URLProtocolStub.handler = { request in
+            if RecordedRequest(request).values(for: "includeItemTypes") == ["Audio"] {
+                return (try emptyResponse(for: request, statusCode: 200), itemsPayload([(id: "song-1", type: "Audio"), (id: "song-2", type: "Audio")]))
+            }
+            return (try emptyResponse(for: request, statusCode: 200), emptyItemsPayload)
+        }
+
+        let next = await TestFixtures.stubbedRepository()
+            .moreSearchResults(term: "x", after: current, lyricLimit: 20)
+
+        XCTAssertEqual(next.songs.compactMap(\.id), ["song-1", "song-2"], "The overlapping song-1 is not added twice")
+    }
+
     /// A term that matches only lyrics still has something to show.
     func testSearchResultsWithOnlyLyricMatchesAreNotEmpty() {
         let results = LibraryRepository.SearchResults(
@@ -737,22 +817,6 @@ final class LibraryRepositoryTests: XCTestCase {
         )
 
         XCTAssertFalse(results.isEmpty)
-    }
-
-    func testFoldingInLyricMatchesLeavesUnmatchedAndUnidentifiedSongsAlone() {
-        var results = LibraryRepository.SearchResults(
-            songs: [
-                TestFixtures.item(id: "song-1"),
-                TestFixtures.item(id: "song-2"),
-                BaseItemDto(name: "No ID", type: .audio)
-            ]
-        )
-
-        results.foldInLyricMatches([TestFixtures.item(id: "song-2")])
-
-        XCTAssertEqual(results.lyricMatches.compactMap(\.id), ["song-2"])
-        XCTAssertEqual(results.songs.compactMap(\.id), ["song-1"])
-        XCTAssertEqual(results.songs.count, 2, "A song without an id cannot be a duplicate")
     }
 
     // MARK: - Genre contents

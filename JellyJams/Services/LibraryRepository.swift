@@ -31,16 +31,12 @@ struct LibraryRepository: Sendable {
     /// How many lyric matches a search asks the backend for. They lead the
     /// results, so a handful is a highlight, not a second song list.
     private static let searchLyricLimit = 3
-    /// The ask behind the search screen's "More lyrics results" button:
+    /// The lyric ask behind the search screen's "More results" button:
     /// the first click widens the highlight to this many, and each further
     /// click adds this many again. The backend's lyric index costs the
     /// same to query at any limit, so the step is a UI rhythm, not a
     /// server budget.
     static let lyricMatchStep = 20
-    /// How many matched genres feed the search fold-in. Searching "rock" can
-    /// match Rock, Punk Rock and Rock & Roll; beyond a handful the extra ids
-    /// lengthen the request without meaningfully changing what is shown.
-    private static let searchGenreFoldIn = 5
 
     private static let genreItemLimit = 100
 
@@ -428,8 +424,9 @@ struct LibraryRepository: Sendable {
 
     struct SearchResults: Sendable, Equatable {
         /// Songs the backend matched by their lyrics, best match first —
-        /// shown above the name-matched songs, and taken out of them so a
-        /// song matching both ways appears once. Empty when no backend is
+        /// shown above the name-matched songs. A song matching both ways
+        /// appears in both lists: the sections are different lenses on the
+        /// term, not a de-duplicated whole. Empty when no backend is
         /// configured, or its lyric search came back empty or failed.
         var lyricMatches: [BaseItemDto] = []
         var genres: [BaseItemDto] = []
@@ -437,35 +434,37 @@ struct LibraryRepository: Sendable {
         var albums: [BaseItemDto] = []
         var songs: [BaseItemDto] = []
 
+        /// Whether each section may have more beyond what is loaded: a full
+        /// page (or, for lyrics, as many picks as asked for) leaves room for
+        /// more, a short one is the end. What drives the "More results"
+        /// button — live while any section still has more.
+        var hasMoreLyrics = false
+        var hasMoreGenres = false
+        var hasMoreArtists = false
+        var hasMoreAlbums = false
+        var hasMoreSongs = false
+
         var isEmpty: Bool {
             lyricMatches.isEmpty && genres.isEmpty && artists.isEmpty && albums.isEmpty && songs.isEmpty
         }
 
-        /// Places lyric matches above the songs and takes them out of the
-        /// song list: a song that matched by both lyrics and name is shown
-        /// once, where it matched best.
-        mutating func foldInLyricMatches(_ matches: [BaseItemDto]) {
-            lyricMatches = matches
-            let matchedIds = Set(matches.compactMap(\.id))
-            songs.removeAll { song in
-                guard let id = song.id else { return false }
-                return matchedIds.contains(id)
-            }
+        var canLoadMore: Bool {
+            hasMoreLyrics || hasMoreGenres || hasMoreArtists || hasMoreAlbums || hasMoreSongs
         }
     }
 
-    /// Searches genres, artists, albums and songs concurrently, then folds the
-    /// contents of any matched genre into the album and song results.
+    /// Searches genres, artists, albums and songs concurrently, each capped
+    /// at one page, with the backend's lyric matches beside them when a
+    /// destination is handed over.
     ///
-    /// The fold-in is what makes a genre name a useful thing to type: searching
-    /// "shoegaze" matches no track title, but the user plainly meant the music.
-    /// It needs a second round trip because the genres a term matches aren't
-    /// known until the first one returns.
+    /// The sections are independent lenses on the term — a song matching by
+    /// both lyrics and name appears in both — and each records whether it has
+    /// more beyond its first page, which
+    /// ``moreSearchResults(term:after:lyricLimit:lyricSearch:)`` pages through.
+    /// Albums and songs are name-sorted so a page reliably continues the last.
     ///
-    /// When a backend destination is handed over, its lyric search runs beside
-    /// the Jellyfin queries and the matches it picks lead the results. That
-    /// side is a silent extra — any failure there leaves the Jellyfin answer
-    /// standing rather than failing the search.
+    /// The lyric side is a silent extra: any failure there leaves the Jellyfin
+    /// answer standing rather than failing the search.
     func search(term: String, lyricSearch destination: BackendDestination? = nil) async throws -> SearchResults {
         let client = try requireClient()
 
@@ -480,64 +479,39 @@ struct LibraryRepository: Sendable {
         async let albumsResult = client.getItems(
             includeItemTypes: [.musicAlbum],
             recursive: true,
+            sortBy: .sortName,
+            sortOrder: .ascending,
             searchTerm: term,
             limit: Self.searchAlbumLimit
         )
         async let songsResult = client.getItems(
             includeItemTypes: [.audio],
             recursive: true,
+            sortBy: .sortName,
+            sortOrder: .ascending,
             searchTerm: term,
             limit: Self.searchSongLimit
         )
-        async let lyricMatches = Self.lyricMatches(term: term, limit: Self.searchLyricLimit, destination: destination, client: client)
+        async let lyrics = Self.lyricPicks(term: term, limit: Self.searchLyricLimit, destination: destination, client: client)
 
         let results = try await (genresResult, artistsResult, albumsResult, songsResult)
-        var found = SearchResults(
-            genres: results.0.items ?? [],
-            artists: results.1.items ?? [],
-            albums: results.2.items ?? [],
-            songs: results.3.items ?? []
+        let genres = results.0.items ?? []
+        let artists = results.1.items ?? []
+        let albums = results.2.items ?? []
+        let songs = results.3.items ?? []
+        let lyricAnswer = await lyrics
+        return SearchResults(
+            lyricMatches: lyricAnswer.tracks,
+            genres: genres,
+            artists: artists,
+            albums: albums,
+            songs: songs,
+            hasMoreLyrics: lyricAnswer.hasMore,
+            hasMoreGenres: genres.count >= Self.searchGenreLimit,
+            hasMoreArtists: artists.count >= Self.searchArtistLimit,
+            hasMoreAlbums: albums.count >= Self.searchAlbumLimit,
+            hasMoreSongs: songs.count >= Self.searchSongLimit
         )
-
-        // `getGenres` validates that every item carries an id, so matched
-        // genres can always be filtered by id.
-        let genreIds = Array(found.genres.compactMap(\.id).prefix(Self.searchGenreFoldIn))
-        if !genreIds.isEmpty {
-            async let taggedAlbums = client.getItems(
-                includeItemTypes: [.musicAlbum],
-                recursive: true,
-                sortBy: .sortName,
-                sortOrder: .ascending,
-                genreIds: genreIds,
-                limit: Self.searchAlbumLimit
-            )
-            async let taggedSongs = client.getItems(
-                includeItemTypes: [.audio],
-                recursive: true,
-                sortBy: .random,
-                genreIds: genreIds,
-                limit: Self.searchSongLimit
-            )
-
-            let tagged = try await (taggedAlbums, taggedSongs)
-            // Name matches lead: someone typing an exact album title wants it first,
-            // even when the title also happens to be a genre.
-            found.albums = Self.merged(
-                found.albums,
-                tagged.0.items ?? [],
-                limit: Self.searchAlbumLimit
-            )
-            found.songs = Self.merged(
-                found.songs,
-                tagged.1.items ?? [],
-                limit: Self.searchSongLimit
-            )
-        }
-
-        // After the fold-in, so a genre-tagged song that also matched by
-        // lyrics is deduplicated too.
-        found.foldInLyricMatches(await lyricMatches)
-        return found
     }
 
     /// One widening of the search's lyric matches: the backend's picks
@@ -554,11 +528,9 @@ struct LibraryRepository: Sendable {
         var hasMore = false
     }
 
-    /// A wider lyric search for the search screen's "More lyrics results"
-    /// button: a brand new round trip asking for `limit` matches — not a
-    /// re-run of the whole search. The caller folds the tracks into the
-    /// results already on screen, and reads ``MoreLyricMatches/hasMore``
-    /// to know when the button should grey out.
+    /// A wider lyric search: a brand new round trip asking for `limit`
+    /// matches — not a re-run of the whole search — reporting whether more
+    /// may remain via ``MoreLyricMatches/hasMore``.
     ///
     /// Silent for the same reason the lyric side of a search is: the
     /// matches are an extra, so no backend, an unreachable one or a refusal
@@ -566,7 +538,133 @@ struct LibraryRepository: Sendable {
     /// keeps `hasMore` true — not having heard back is not having heard
     /// "that's all".
     func moreLyricMatches(term: String, limit: Int, destination: BackendDestination?) async -> MoreLyricMatches {
-        guard let client = try? requireClient(), let destination else { return MoreLyricMatches() }
+        guard let client = try? requireClient() else { return MoreLyricMatches() }
+        return await Self.lyricPicks(term: term, limit: limit, destination: destination, client: client)
+    }
+
+    /// The next page of a search: appends a page to each Jellyfin section
+    /// that still has more, and widens the lyric matches to `lyricLimit`,
+    /// leaving exhausted sections untouched. The sections stay independent
+    /// lenses — no cross-section de-dup — and a page is de-duped only against
+    /// its own section, defensively, in case the library shifted between
+    /// requests.
+    ///
+    /// Silent per section: a page that fails leaves that section's loaded
+    /// results standing and its `hasMore` true for a retry, rather than
+    /// failing the screen. The lyric side keeps its own silence, and an empty
+    /// wider answer keeps the matches already shown rather than wiping them.
+    func moreSearchResults(
+        term: String,
+        after current: SearchResults,
+        lyricLimit: Int,
+        lyricSearch destination: BackendDestination? = nil
+    ) async -> SearchResults {
+        guard let client = try? requireClient() else { return current }
+
+        async let genres = Self.nextPage(current.genres, hasMore: current.hasMoreGenres, limit: Self.searchGenreLimit) {
+            try await client.getGenres(searchTerm: term, startIndex: current.genres.count, limit: Self.searchGenreLimit)
+        }
+        async let artists = Self.nextPage(current.artists, hasMore: current.hasMoreArtists, limit: Self.searchArtistLimit) {
+            try await client.getAlbumArtists(searchTerm: term, startIndex: current.artists.count, limit: Self.searchArtistLimit)
+        }
+        async let albums = Self.nextPage(current.albums, hasMore: current.hasMoreAlbums, limit: Self.searchAlbumLimit) {
+            try await client.getItems(
+                includeItemTypes: [.musicAlbum],
+                recursive: true,
+                sortBy: .sortName,
+                sortOrder: .ascending,
+                searchTerm: term,
+                startIndex: current.albums.count,
+                limit: Self.searchAlbumLimit
+            )
+        }
+        async let songs = Self.nextPage(current.songs, hasMore: current.hasMoreSongs, limit: Self.searchSongLimit) {
+            try await client.getItems(
+                includeItemTypes: [.audio],
+                recursive: true,
+                sortBy: .sortName,
+                sortOrder: .ascending,
+                searchTerm: term,
+                startIndex: current.songs.count,
+                limit: Self.searchSongLimit
+            )
+        }
+        async let lyrics = Self.widerLyrics(current, term: term, limit: lyricLimit, destination: destination, client: client)
+
+        let (g, a, al, s, l) = await (genres, artists, albums, songs, lyrics)
+        var next = current
+        next.genres = g.items
+        next.hasMoreGenres = g.hasMore
+        next.artists = a.items
+        next.hasMoreArtists = a.hasMore
+        next.albums = al.items
+        next.hasMoreAlbums = al.hasMore
+        next.songs = s.items
+        next.hasMoreSongs = s.hasMore
+        next.lyricMatches = l.tracks
+        next.hasMoreLyrics = l.hasMore
+        return next
+    }
+
+    /// Appends one page to a section, or leaves it alone when exhausted. A
+    /// full page leaves room for more; a short one is the end. A failed page
+    /// keeps the loaded items and `hasMore` true for a retry.
+    private static func nextPage(
+        _ current: [BaseItemDto],
+        hasMore: Bool,
+        limit: Int,
+        fetch: () async throws -> BaseItemDtoQueryResult
+    ) async -> (items: [BaseItemDto], hasMore: Bool) {
+        guard hasMore else { return (current, false) }
+        do {
+            let page = try await fetch().items ?? []
+            var known = Set(current.compactMap(\.id))
+            var combined = current
+            for item in page {
+                if let id = item.id, known.insert(id).inserted {
+                    combined.append(item)
+                }
+            }
+            return (combined, page.count >= limit)
+        } catch {
+            return (current, true)
+        }
+    }
+
+    /// Widens the lyric matches to `limit`, or leaves them when exhausted. An
+    /// empty answer — a refusal, or a backend that now matches nothing — keeps
+    /// the matches already shown rather than wiping them.
+    private static func widerLyrics(
+        _ current: SearchResults,
+        term: String,
+        limit: Int,
+        destination: BackendDestination?,
+        client: JellyfinService
+    ) async -> MoreLyricMatches {
+        guard current.hasMoreLyrics else { return MoreLyricMatches(tracks: current.lyricMatches, hasMore: false) }
+        let answer = await lyricPicks(term: term, limit: limit, destination: destination, client: client)
+        return MoreLyricMatches(
+            tracks: answer.tracks.isEmpty ? current.lyricMatches : answer.tracks,
+            hasMore: answer.hasMore
+        )
+    }
+
+    /// The lyric side of a search: the backend's picks resolved into whole
+    /// tracks, in the order it matched them, and whether more may remain.
+    ///
+    /// Silent by design: lyric matches are an extra, so no backend, an
+    /// unreachable one, a refusal, or picks the server no longer knows all
+    /// read as "no lyric matches" rather than a failed search. A failure
+    /// keeps `hasMore` true so the button stays live for a retry. The round
+    /// trip itself is ``LyricSearch``'s, the same one Siri's lyric-match
+    /// intent runs; only the silence is this screen's.
+    private static func lyricPicks(
+        term: String,
+        limit: Int,
+        destination: BackendDestination?,
+        client: JellyfinService
+    ) async -> MoreLyricMatches {
+        guard let destination else { return MoreLyricMatches() }
         do {
             let picks = try await LyricSearch.picks(
                 query: term,
@@ -578,46 +676,6 @@ struct LibraryRepository: Sendable {
         } catch {
             return MoreLyricMatches(tracks: [], hasMore: true)
         }
-    }
-
-    /// The lyric side of a search: the backend's picks resolved into whole
-    /// tracks, in the order it matched them — or nothing at all.
-    ///
-    /// Silent by design: lyric matches are an extra, so no backend, an
-    /// unreachable one, a refusal, or picks the server no longer knows all
-    /// read as "no lyric matches" rather than a failed search. The round
-    /// trip itself is ``LyricSearch``'s, the same one Siri's lyric-match
-    /// intent runs; only the silence is this screen's.
-    private static func lyricMatches(
-        term: String,
-        limit: Int,
-        destination: BackendDestination?,
-        client: JellyfinService
-    ) async -> [BaseItemDto] {
-        guard let destination else { return [] }
-        return (try? await LyricSearch.tracks(
-            query: term,
-            limit: limit,
-            destination: destination,
-            client: client
-        )) ?? []
-    }
-
-    /// Appends `additional` to `primary`, skipping items already present and
-    /// trimming to `limit`. An album matching both by name and by genre must
-    /// appear once.
-    private static func merged(
-        _ primary: [BaseItemDto],
-        _ additional: [BaseItemDto],
-        limit: Int
-    ) -> [BaseItemDto] {
-        var seen = Set(primary.compactMap(\.id))
-        var combined = primary
-        for item in additional {
-            guard let id = item.id, seen.insert(id).inserted else { continue }
-            combined.append(item)
-        }
-        return Array(combined.prefix(limit))
     }
 
     // MARK: - Genres
