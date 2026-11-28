@@ -31,6 +31,12 @@ struct LibraryRepository: Sendable {
     /// How many lyric matches a search asks the backend for. They lead the
     /// results, so a handful is a highlight, not a second song list.
     private static let searchLyricLimit = 3
+    /// The ask behind the search screen's "More lyrics results" button:
+    /// the first click widens the highlight to this many, and each further
+    /// click adds this many again. The backend's lyric index costs the
+    /// same to query at any limit, so the step is a UI rhythm, not a
+    /// server budget.
+    static let lyricMatchStep = 20
     /// How many matched genres feed the search fold-in. Searching "rock" can
     /// match Rock, Punk Rock and Rock & Roll; beyond a handful the extra ids
     /// lengthen the request without meaningfully changing what is shown.
@@ -483,7 +489,7 @@ struct LibraryRepository: Sendable {
             searchTerm: term,
             limit: Self.searchSongLimit
         )
-        async let lyricMatches = Self.lyricMatches(term: term, destination: destination, client: client)
+        async let lyricMatches = Self.lyricMatches(term: term, limit: Self.searchLyricLimit, destination: destination, client: client)
 
         let results = try await (genresResult, artistsResult, albumsResult, songsResult)
         var found = SearchResults(
@@ -534,6 +540,46 @@ struct LibraryRepository: Sendable {
         return found
     }
 
+    /// One widening of the search's lyric matches: the backend's picks
+    /// resolved into whole tracks, best match first, and whether another
+    /// widening is worth asking for.
+    struct MoreLyricMatches: Sendable, Equatable {
+        var tracks: [BaseItemDto] = []
+        /// Whether the backend matched at least as many songs as were asked
+        /// for, so there may be more — or the answer failed, which is not
+        /// evidence of exhaustion and leaves the button live for a retry.
+        /// Judged on the backend's raw pick count rather than the resolved
+        /// tracks, so a pick the Jellyfin server no longer knows doesn't
+        /// read as "the backend ran out".
+        var hasMore = false
+    }
+
+    /// A wider lyric search for the search screen's "More lyrics results"
+    /// button: a brand new round trip asking for `limit` matches — not a
+    /// re-run of the whole search. The caller folds the tracks into the
+    /// results already on screen, and reads ``MoreLyricMatches/hasMore``
+    /// to know when the button should grey out.
+    ///
+    /// Silent for the same reason the lyric side of a search is: the
+    /// matches are an extra, so no backend, an unreachable one or a refusal
+    /// all read as "no tracks" rather than a failed screen. A failed answer
+    /// keeps `hasMore` true — not having heard back is not having heard
+    /// "that's all".
+    func moreLyricMatches(term: String, limit: Int, destination: BackendDestination?) async -> MoreLyricMatches {
+        guard let client = try? requireClient(), let destination else { return MoreLyricMatches() }
+        do {
+            let picks = try await LyricSearch.picks(
+                query: term,
+                limit: limit,
+                destination: destination,
+                client: client
+            )
+            return MoreLyricMatches(tracks: picks.tracks, hasMore: picks.count >= limit)
+        } catch {
+            return MoreLyricMatches(tracks: [], hasMore: true)
+        }
+    }
+
     /// The lyric side of a search: the backend's picks resolved into whole
     /// tracks, in the order it matched them — or nothing at all.
     ///
@@ -544,13 +590,14 @@ struct LibraryRepository: Sendable {
     /// intent runs; only the silence is this screen's.
     private static func lyricMatches(
         term: String,
+        limit: Int,
         destination: BackendDestination?,
         client: JellyfinService
     ) async -> [BaseItemDto] {
         guard let destination else { return [] }
         return (try? await LyricSearch.tracks(
             query: term,
-            limit: Self.searchLyricLimit,
+            limit: limit,
             destination: destination,
             client: client
         )) ?? []

@@ -7,6 +7,14 @@ struct SearchView: View {
 
     @State private var query = ""
     @State private var loader = LoadableModel(LibraryRepository.SearchResults())
+    /// What the next "More lyrics results" click asks the backend for: the
+    /// step the first time, then the step added again after every answer
+    /// that still had more. Reset with the results, so a new term starts
+    /// at the highlight again.
+    @State private var nextLyricMatchLimit = LibraryRepository.lyricMatchStep
+    /// Whether the backend's last wider answer was smaller than the ask —
+    /// the whole match set is in, so the button greys out rather than hides.
+    @State private var lyricMatchesExhausted = false
 
     private var results: LibraryRepository.SearchResults { loader.value }
 
@@ -20,6 +28,18 @@ struct SearchView: View {
                         TrackRow(track: song, showArtwork: true, tapBehavior: .play) {
                             player.play(results.lyricMatches, startAt: index)
                         }
+                    }
+                    Button("More lyrics results") {
+                        Task { await expandLyricMatches() }
+                    }
+                    .disabled(lyricMatchesExhausted || loader.isLoading)
+                    // The section only shows once results have landed, so a
+                    // load in flight here is always a widening.
+                    if loader.isLoading {
+                        HStack { Spacer(); ProgressView(); Spacer() }
+                            #if !os(tvOS)
+                            .listRowSeparator(.hidden)
+                            #endif
                     }
                 } header: {
                     Text("Lyric Matches")
@@ -95,7 +115,10 @@ struct SearchView: View {
         let term = currentTerm
         // Clear first: the previous term's results are not an answer to this
         // one, and resetting is what puts a spinner up during the debounce.
+        // The wider lyric search resets with them — it answered the old term.
         loader.reset()
+        nextLyricMatchLimit = LibraryRepository.lyricMatchStep
+        lyricMatchesExhausted = false
         guard !term.isEmpty else { return }
 
         // Debounce rapid typing. `.task(id:)` cancels this task whenever the
@@ -109,6 +132,37 @@ struct SearchView: View {
 
         await loader.load {
             try await session.library.search(term: term, lyricSearch: lyricSearchDestination)
+        }
+    }
+
+    /// The "More lyrics results" button: a brand new lyric search asking for
+    /// `nextLyricMatchLimit` matches — the step the first click, the step
+    /// added again each click after — folded into the results already on
+    /// screen. The fold is what keeps a song matched both ways shown once.
+    ///
+    /// When the backend returns fewer picks than were asked for, that is the
+    /// whole match set and the button greys out. A failed answer keeps the
+    /// matches already shown standing and the button live for a retry, the
+    /// same silence the lyric side of a search keeps. Loading through the
+    /// loader means a term change supersedes this answer like any other.
+    private func expandLyricMatches() async {
+        let term = currentTerm
+        let limit = nextLyricMatchLimit
+        var answer = LibraryRepository.MoreLyricMatches()
+        await loader.load {
+            answer = await session.library.moreLyricMatches(term: term, limit: limit, destination: lyricSearchDestination)
+            var expanded = loader.value
+            if !answer.tracks.isEmpty {
+                expanded.foldInLyricMatches(answer.tracks)
+            }
+            return expanded
+        }
+        // A term change supersedes the answer, and runSearch has already
+        // reset the widening state for the new term — leave it alone.
+        guard currentTerm == term else { return }
+        lyricMatchesExhausted = !answer.hasMore
+        if answer.hasMore {
+            nextLyricMatchLimit += LibraryRepository.lyricMatchStep
         }
     }
 

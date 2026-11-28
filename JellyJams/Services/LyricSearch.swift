@@ -20,21 +20,35 @@ enum LyricSearch {
     static let bestMatchLimit = 1
 
     /// `query` to `GET /lyric-search`, the picks resolved through `client`
-    /// — the answer as whole items, in the order the backend matched them.
-    /// Empty when the backend matched nothing, or none of its picks exist
-    /// on the user's server any more.
+    /// — the answer as whole items, in the order the backend matched them,
+    /// and how many the backend picked before resolution dropped any the
+    /// server no longer knows. The raw count is what tells "there may be
+    /// more matches" apart from "that is all of them": a dead pick must
+    /// not read as the backend running out.
+    static func picks(
+        query: String,
+        limit: Int,
+        destination: BackendDestination,
+        client: JellyfinService
+    ) async throws -> (tracks: [BaseItemDto], count: Int) {
+        let answer = try await destination.backend.lyricSearch(
+            userID: destination.userID,
+            query: query,
+            limit: limit
+        )
+        guard !answer.matchingTrackIDs.isEmpty else { return ([], 0) }
+        return (try await client.tracks(byIds: answer.matchingTrackIDs), answer.matchingTrackIDs.count)
+    }
+
+    /// The picks as whole tracks alone — the answer as whole items, in the
+    /// order the backend matched them. Empty when the backend matched
+    /// nothing, or none of its picks exist on the user's server any more.
     static func tracks(
         query: String,
         limit: Int,
         destination: BackendDestination,
         client: JellyfinService
     ) async throws -> [BaseItemDto] {
-        let answer = try await destination.backend.lyricSearch(
-            userID: destination.userID,
-            query: query,
-            limit: limit
-        )
-        guard !answer.matchingTrackIDs.isEmpty else { return [] }
-        return try await client.tracks(byIds: answer.matchingTrackIDs)
+        try await picks(query: query, limit: limit, destination: destination, client: client).tracks
     }
 }
