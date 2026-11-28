@@ -615,6 +615,121 @@ final class LibraryRepositoryTests: XCTestCase {
         XCTAssertEqual(results.songs.compactMap(\.id), ["tagged-2"])
     }
 
+    /// The "More lyrics results" button's wider search: a brand new
+    /// `/lyric-search` asking for the given limit — not a re-run of the
+    /// whole search — resolved in the backend's match order even though
+    /// the Jellyfin server answered its ids query in its own order. As
+    /// many picks as asked for means there may be more.
+    func testMoreLyricMatchesAsksForTheLimitAndKeepsTheBackendOrder() async throws {
+        let ids = (1...20).map { "lyric-\($0)" }
+        let recorder = RequestRecorder()
+        URLProtocolStub.handler = { [recorder] request in
+            recorder.record(request)
+            let recorded = RecordedRequest(request)
+            if recorded.path == "/lyric-search" {
+                return (try emptyResponse(for: request, statusCode: 200), self.lyricSearchPayload(ids))
+            }
+            if !recorded.values(for: "ids").isEmpty {
+                return (try emptyResponse(for: request, statusCode: 200), itemsPayload(ids.reversed().map { (id: $0, type: "Audio") }))
+            }
+            return (try emptyResponse(for: request, statusCode: 200), emptyItemsPayload)
+        }
+
+        let answer = await TestFixtures.stubbedRepository()
+            .moreLyricMatches(term: "hello darkness", limit: 20, destination: lyricDestination)
+
+        let lyricRequest = try XCTUnwrap(recorder.all.first { $0.path == "/lyric-search" })
+        XCTAssertEqual(lyricRequest.method, "GET")
+        XCTAssertEqual(lyricRequest.value(for: "userID"), "user-id")
+        XCTAssertEqual(lyricRequest.value(for: "query"), "hello darkness")
+        XCTAssertEqual(lyricRequest.value(for: "limit"), "20")
+        XCTAssertEqual(answer.tracks.compactMap(\.id), ids, "The backend's match order leads")
+        XCTAssertTrue(answer.hasMore, "As many picks as asked for leaves room for more")
+        XCTAssertEqual(recorder.all.count, 2, "Only the lyric search and its ids resolution — the Jellyfin results are not asked again")
+    }
+
+    /// Fewer picks than asked for is the whole match set: the signal for
+    /// the button to grey out.
+    func testMoreLyricMatchesReportsExhaustionWhenTheBackendReturnsFewerThanAsked() async throws {
+        let ids = (1...20).map { "lyric-\($0)" }
+        let recorder = RequestRecorder()
+        URLProtocolStub.handler = { [recorder] request in
+            recorder.record(request)
+            let recorded = RecordedRequest(request)
+            if recorded.path == "/lyric-search" {
+                return (try emptyResponse(for: request, statusCode: 200), self.lyricSearchPayload(ids))
+            }
+            if !recorded.values(for: "ids").isEmpty {
+                return (try emptyResponse(for: request, statusCode: 200), itemsPayload(ids.map { (id: $0, type: "Audio") }))
+            }
+            return (try emptyResponse(for: request, statusCode: 200), emptyItemsPayload)
+        }
+
+        let answer = await TestFixtures.stubbedRepository()
+            .moreLyricMatches(term: "x", limit: 40, destination: lyricDestination)
+
+        XCTAssertEqual(try XCTUnwrap(recorder.all.first { $0.path == "/lyric-search" }).value(for: "limit"), "40")
+        XCTAssertEqual(answer.tracks.count, 20)
+        XCTAssertFalse(answer.hasMore, "Twenty picks out of forty asked for is all there is")
+    }
+
+    /// Exhaustion is judged on the backend's raw pick count, not the
+    /// resolved tracks: a pick the Jellyfin server no longer knows is
+    /// dropped in resolution, and must not grey the button out early.
+    func testDeadPicksDoNotReadAsExhaustion() async throws {
+        let ids = (1...19).map { "lyric-\($0)" }
+        URLProtocolStub.handler = { request in
+            let recorded = RecordedRequest(request)
+            if recorded.path == "/lyric-search" {
+                return (try emptyResponse(for: request, statusCode: 200), self.lyricSearchPayload(ids + ["gone-1"]))
+            }
+            if !recorded.values(for: "ids").isEmpty {
+                return (try emptyResponse(for: request, statusCode: 200), itemsPayload(ids.map { (id: $0, type: "Audio") }))
+            }
+            return (try emptyResponse(for: request, statusCode: 200), emptyItemsPayload)
+        }
+
+        let answer = await TestFixtures.stubbedRepository()
+            .moreLyricMatches(term: "x", limit: 20, destination: lyricDestination)
+
+        XCTAssertEqual(answer.tracks.compactMap(\.id), ids)
+        XCTAssertTrue(answer.hasMore, "The backend picked twenty; one dead pick is not the backend running out")
+    }
+
+    /// No backend configured, or nobody signed in, is nothing to ask: the
+    /// wider search stays as silent as the lyric side of an ordinary search.
+    func testMoreLyricMatchesWithoutABackendOrSignInAsksNothing() async {
+        let recorder = RequestRecorder()
+        URLProtocolStub.handler = { [recorder] request in
+            recorder.record(request)
+            return (try emptyResponse(for: request, statusCode: 200), emptyItemsPayload)
+        }
+
+        let backendless = await TestFixtures.stubbedRepository().moreLyricMatches(term: "x", limit: 20, destination: nil)
+        let signedOut = await TestFixtures.signedOutRepository().moreLyricMatches(term: "x", limit: 20, destination: lyricDestination)
+
+        XCTAssertTrue(backendless.tracks.isEmpty)
+        XCTAssertFalse(backendless.hasMore)
+        XCTAssertTrue(signedOut.tracks.isEmpty)
+        XCTAssertFalse(signedOut.hasMore)
+        XCTAssertTrue(recorder.all.isEmpty)
+    }
+
+    /// The wider search is the same silent extra: a backend that cannot
+    /// answer adds nothing rather than throwing — but not having heard
+    /// back is not having heard "that's all", so the button stays live.
+    func testAFailedMoreLyricSearchIsSilentButLeavesMoreToAskFor() async {
+        URLProtocolStub.handler = { request in
+            (try emptyResponse(for: request, statusCode: 500), Data())
+        }
+
+        let answer = await TestFixtures.stubbedRepository()
+            .moreLyricMatches(term: "x", limit: 20, destination: lyricDestination)
+
+        XCTAssertTrue(answer.tracks.isEmpty)
+        XCTAssertTrue(answer.hasMore)
+    }
+
     /// A term that matches only lyrics still has something to show.
     func testSearchResultsWithOnlyLyricMatchesAreNotEmpty() {
         let results = LibraryRepository.SearchResults(
