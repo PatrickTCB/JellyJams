@@ -143,6 +143,7 @@ struct SearchView: View {
                 Button("More results") {
                     Task { await loadMore() }
                 }
+                .buttonStyle(.glass)
                 .disabled(!results.canLoadMore || loader.isLoading)
                 if loader.isLoading {
                     HStack { Spacer(); ProgressView(); Spacer() }
