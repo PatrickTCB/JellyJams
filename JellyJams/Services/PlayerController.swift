@@ -216,6 +216,19 @@ final class PlayerController {
     init() {
         player.actionAtItemEnd = .pause
         player.automaticallyWaitsToMinimizeStalling = true
+        #if os(tvOS)
+        // Let the system screen saver start while music plays, after the
+        // idle time the listener chose in Settings — the Music app's
+        // behaviour. AVPlayer holds the idle timer off by default while it
+        // plays, audio-only included; this opts out, handing the screen back
+        // to the system. Playback continues under the screen saver through
+        // the `audio` background mode and the non-mixable session (see
+        // ``prepareAudioSession()``). Set once, at creation: tvOS 26 has
+        // been reported to ignore later flips back to true, so the lyrics
+        // sheet keeps the screen on via the idle timer instead (see
+        // ``LyricsView``).
+        player.preventsDisplaySleepDuringVideoPlayback = false
+        #endif
         #if os(macOS)
         player.volume = volume
         #endif

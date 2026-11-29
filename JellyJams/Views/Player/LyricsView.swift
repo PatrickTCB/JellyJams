@@ -88,6 +88,18 @@ struct LyricsView: View {
             await load()
         }
         .remotePlayPause()
+        #if os(tvOS)
+        // The lines are read from across the room with the remote put down,
+        // so the screen saver must not cover them: hold the idle timer off
+        // while the sheet is up and hand it back on dismiss. Everywhere else
+        // the idle timer is left to the system, so the listener's own
+        // "Start After" setting decides when the screen saver starts. The
+        // player's own sleep prevention is opted out once at creation (see
+        // ``PlayerController``) rather than toggled here — tvOS 26 has been
+        // reported to ignore flips of that property back to true.
+        .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
+        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+        #endif
     }
 
     @ViewBuilder private var overlay: some View {
