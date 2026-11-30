@@ -196,6 +196,58 @@ final class PlaylistStoreTests: XCTestCase {
         XCTAssertNil(store.errorMessage)
     }
 
+    // MARK: - Write outcomes
+
+    /// The root-hosted feedback reads the outcome each write records, and two
+    /// identical results in a row stay distinct so the trigger changes — and
+    /// fires — for every write.
+    func testWritesRecordOutcomesThatAreAlwaysDistinct() async throws {
+        stubPlaylists(["party"])
+        let store = PlaylistStore()
+        store.configure(client: TestFixtures.stubbedClient())
+        try await waitForLoad(store)
+        XCTAssertNil(store.playlistOutcome)
+
+        try await store.add(itemIds: ["track-1"], toPlaylistWithId: "party")
+        XCTAssertEqual(store.playlistOutcome?.succeeded, true)
+        let firstSuccess = store.playlistOutcome
+
+        try await store.add(itemIds: ["track-2"], toPlaylistWithId: "party")
+        XCTAssertEqual(store.playlistOutcome?.succeeded, true)
+        XCTAssertNotEqual(store.playlistOutcome, firstSuccess)
+    }
+
+    /// A refused write records a failure for the root-hosted feedback, and so
+    /// does a refusal raised before the request — the guard's answer is the
+    /// write's outcome too.
+    func testARefusedWriteRecordsAFailureOutcome() async throws {
+        URLProtocolStub.handler = { request in
+            if request.httpMethod == "POST" {
+                return (try emptyResponse(for: request, statusCode: 500), Data())
+            }
+            return (try emptyResponse(for: request, statusCode: 200), playlistsPayload(ids: ["party"]))
+        }
+        let store = PlaylistStore()
+        store.configure(client: TestFixtures.stubbedClient())
+        try await waitForLoad(store)
+
+        do {
+            try await store.add(itemIds: ["track-1"], toPlaylistWithId: "party")
+            XCTFail("A refused add should throw")
+        } catch {
+            // Expected.
+        }
+        XCTAssertEqual(store.playlistOutcome?.succeeded, false)
+
+        do {
+            try await store.createPlaylist(named: "   ", itemIds: [])
+            XCTFail("A blank playlist name should be rejected")
+        } catch JellyfinError.emptyPlaylistName {
+            // Expected.
+        }
+        XCTAssertEqual(store.playlistOutcome?.succeeded, false)
+    }
+
     // MARK: - Helpers
 
     @discardableResult

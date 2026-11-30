@@ -399,6 +399,27 @@ final class BanStoreTests: XCTestCase {
         await store.resetBans()
         XCTAssertEqual(store.listErrorMessage, BackendError.notSignedIn.errorDescription)
     }
+
+    // MARK: - Send outcomes
+
+    /// The root-hosted feedback reads the outcome a send records: success and
+    /// failure each land, and two identical results in a row stay distinct so
+    /// the trigger changes — and fires — for every send.
+    func testSendOutcomesAreRecordedAndAlwaysDistinct() {
+        let store = BanStore()
+        XCTAssertNil(store.banOutcome)
+
+        store.presentBanOutcome(succeeded: true)
+        XCTAssertEqual(store.banOutcome?.succeeded, true)
+        let firstSuccess = store.banOutcome
+
+        store.presentBanOutcome(succeeded: true)
+        XCTAssertEqual(store.banOutcome?.succeeded, true)
+        XCTAssertNotEqual(store.banOutcome, firstSuccess)
+
+        store.presentBanOutcome(succeeded: false)
+        XCTAssertEqual(store.banOutcome?.succeeded, false)
+    }
 }
 
 /// How a banned item names itself on the bans screen, and where opening it
