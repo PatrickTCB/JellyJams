@@ -43,9 +43,11 @@ struct BanMenu: View {
         Task {
             do {
                 try await bans.ban(itemIds: option.itemIds)
+                bans.presentBanOutcome(succeeded: true)
             } catch where !error.isCancellation {
-                // The root-hosted alert, as with the menu's other actions:
-                // the failure lands after the menu has gone.
+                // The root-hosted alert and feedback, as with the menu's
+                // other actions: the failure lands after the menu has gone.
+                bans.presentBanOutcome(succeeded: false)
                 bans.presentActionError(error.userFacingMessage)
             } catch {}
         }

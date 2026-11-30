@@ -31,5 +31,8 @@ struct FavouriteButton: View {
         .disabled(favourites.isBusy(item))
         .help(isFavourite ? "Remove from Favourites" : "Add to Favourites")
         .accessibilityLabel(isFavourite ? "Remove from Favourites" : "Add to Favourites")
+        .sensoryFeedback(trigger: isFavourite) { _, isFavourite in
+            isFavourite ? .increase : .decrease
+        }
     }
 }

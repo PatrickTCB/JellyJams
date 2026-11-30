@@ -15,10 +15,17 @@ struct QueueView: View {
     @Environment(DownloadStore.self) private var downloads
     @Environment(\.dismiss) private var dismiss
 
+    /// A press event for the Clear button's haptic. The queue's emptiness is
+    /// not the action: it also changes on loads, adds and removals, and Clear
+    /// itself usually keeps the current track, so emptiness rarely flips.
+    @State private var clearPresses = 0
+
     #if os(macOS)
     /// The selected rows, keyed by queue-entry id so the same song twice in
     /// the queue stays two distinct selections.
     @State private var selection: Set<UUID> = []
+    /// A press event for the Remove button's haptic — Clear's arrangement.
+    @State private var removePresses = 0
     #endif
 
     var body: some View {
@@ -39,6 +46,7 @@ struct QueueView: View {
                 ToolbarItem(placement: .destructiveAction) {
                     Button(role: .destructive) {
                         player.clearUpcoming()
+                        clearPresses += 1
                         if player.queue.isEmpty { dismiss() }
                     } label: {
                         Label("Clear", systemImage: "trash")
@@ -51,6 +59,7 @@ struct QueueView: View {
                         Button(role: .destructive) {
                             player.removeFromQueue(atOffsets: selectedQueueOffsets)
                             selection = []
+                            removePresses += 1
                         } label: {
                             Label("Remove \(selectedQueueOffsets.count)", systemImage: "minus.circle")
                         }
@@ -64,6 +73,14 @@ struct QueueView: View {
                 }
             }
         }
+        // The press haptics live on the stack, not the buttons: Clear can
+        // dismiss the sheet and Remove takes its own toolbar item away with
+        // the selection, and a modifier leaving with its button may never
+        // observe the press it was meant to feel.
+        .sensoryFeedback(.success, trigger: clearPresses)
+        #if os(macOS)
+        .sensoryFeedback(.success, trigger: removePresses)
+        #endif
         #if os(tvOS)
         .frame(minWidth:1280, idealWidth: 1920, minHeight: 720, idealHeight: 1080)
         #else

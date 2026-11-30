@@ -101,6 +101,12 @@ struct RootContainerView: View {
         } message: {
             Text(playlistStore.actionErrorMessage ?? "")
         }
+        // A playlist write's outcome is felt rather than seen, and hosted here
+        // for the same reason as the alert: the sending menu has already
+        // dismissed.
+        .sensoryFeedback(trigger: playlistStore.playlistOutcome) { _, outcome in
+            outcome.map { $0.succeeded ? SensoryFeedback.success : .error }
+        }
         // Ban sends are raised from context menus that dismiss the moment
         // their button is chosen, so their failures come home here too.
         .alert(
@@ -113,6 +119,11 @@ struct RootContainerView: View {
             Button("OK", role: .cancel) { bans.dismissActionError() }
         } message: {
             Text(bans.actionErrorMessage ?? "")
+        }
+        // A ban's outcome is felt rather than seen, and hosted here for the
+        // same reason as the alert: the sending menu has already dismissed.
+        .sensoryFeedback(trigger: bans.banOutcome) { _, outcome in
+            outcome.map { $0.succeeded ? SensoryFeedback.success : .error }
         }
         // The Siri Remote's play/pause button, for every screen the shell
         // pushes. Sheets are their own presentations and wear the modifier

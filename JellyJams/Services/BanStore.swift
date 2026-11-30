@@ -118,6 +118,14 @@ struct BannedItem: Identifiable, Equatable, Sendable {
     }
 }
 
+/// One completed ban send, as the root-hosted sensory feedback reports it.
+/// Every outcome carries a fresh token so two identical results in a row
+/// still change the trigger — and fire — for each send.
+struct BanOutcome: Equatable {
+    let succeeded: Bool
+    let token = UUID()
+}
+
 /// Holds the ban side of the Jelly Jams Backend: sending bans from context
 /// menus, and the banned-items list the settings screen shows, unbans from,
 /// and resets.
@@ -141,6 +149,10 @@ final class BanStore {
     /// root container rather than the affordance that raised them — the same
     /// arrangement ``PlaylistStore`` keeps for playlist actions.
     private(set) var actionErrorMessage: String?
+    /// The last context-menu ban's outcome, for the root container's sensory
+    /// feedback — hosted there for the same reason as the alert: the menu
+    /// has dismissed by the time the request lands.
+    private(set) var banOutcome: BanOutcome?
 
     /// The bans, sorted into sections and into name order within each, as
     /// the backend last answered for this account. Empty is also an answer;
@@ -310,6 +322,12 @@ final class BanStore {
     /// root-hosted alert can present it.
     func presentActionError(_ message: String?) {
         actionErrorMessage = message
+    }
+
+    /// Records a completed ban send so the root-hosted sensory feedback can
+    /// report it.
+    func presentBanOutcome(succeeded: Bool) {
+        banOutcome = BanOutcome(succeeded: succeeded)
     }
 
     // MARK: - Plumbing

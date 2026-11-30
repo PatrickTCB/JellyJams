@@ -24,9 +24,17 @@ struct BannedItemsView: View {
     /// sections because Jellyfin ids are.
     @State private var selection: Set<String> = []
     @State private var isConfirmingReset = false
+    /// Press events for the unban and reset haptics — the queue's Clear
+    /// arrangement: the feeling answers the press, not the list's outcome.
+    @State private var unbanPresses = 0
+    @State private var resetPresses = 0
 
     var body: some View {
         content
+            // On the content, not the affordances: the Unban toolbar item
+            // leaves with the selection it just emptied.
+            .sensoryFeedback(.success, trigger: unbanPresses)
+            .sensoryFeedback(.success, trigger: resetPresses)
             #if !os(tvOS)
             .navigationTitle("Bans")
             #endif
@@ -41,6 +49,7 @@ struct BannedItemsView: View {
                         Button(role: .destructive) {
                             let ids = Array(selection)
                             selection = []
+                            unbanPresses += 1
                             Task { await bans.unban(itemIds: ids) }
                         } label: {
                             Label("Unban \(selection.count)", systemImage: "minus.circle")
@@ -53,6 +62,7 @@ struct BannedItemsView: View {
             .alert("Reset Bans", isPresented: $isConfirmingReset) {
                 Button("Cancel", role: .cancel) { }
                 Button("Reset", role: .destructive) {
+                    resetPresses += 1
                     Task { await bans.resetBans() }
                 }
             } message: {
@@ -147,6 +157,7 @@ struct BannedItemsView: View {
         #if os(macOS)
         selection.subtract(ids)
         #endif
+        unbanPresses += 1
         Task { await bans.unban(itemIds: ids) }
     }
 }

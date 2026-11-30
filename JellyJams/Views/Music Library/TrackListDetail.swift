@@ -41,6 +41,9 @@ struct TrackListDetail: View {
     /// Whether the similar row rendered tiles — it loads its own contents,
     /// and the focus wrap needs to know what the page's bottom section is.
     @State private var similarHasContent = false
+    /// A press event for the Remove button's haptic — the queue's Clear
+    /// arrangement.
+    @State private var removePresses = 0
     
     private var tracks: [BaseItemDto] {
         let raw = downloaded
@@ -206,6 +209,9 @@ struct TrackListDetail: View {
                 }
             }
         }
+        // On the list, not the toolbar button: Remove leaves with the
+        // selection it just emptied.
+        .sensoryFeedback(.success, trigger: removePresses)
         .task(id: headerItem.id) { await reload() }
         .refreshableWhenAvailable(!downloaded) { await reload() }
         .refreshToolbarItem(isAvailable: showsRefreshToolbarItem) { await reload() }
@@ -599,6 +605,7 @@ struct TrackListDetail: View {
             .compactMap(\.item.playlistItemID)
         guard !entryIds.isEmpty else { return }
         selection = []
+        removePresses += 1
         Task {
             // Failed removes surface as the tracks simply surviving the
             // reload; no separate error UI.

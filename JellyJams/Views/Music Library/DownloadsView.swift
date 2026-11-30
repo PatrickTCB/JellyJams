@@ -87,6 +87,9 @@ struct DownloadsView: View {
     @Environment(SessionStore.self) private var session
     @State private var tab: Tab = .albums
     @State private var confirmingDeleteAll = false
+    /// A press event for the Delete All confirmation's haptic — the queue's
+    /// Clear arrangement.
+    @State private var deleteAllPresses = 0
     /// The downloaded songs the user has selected (rows are keyed by track
     /// id): click to select, double-click to play, shift-arrow to extend.
     @State private var songSelection: Set<String> = []
@@ -194,13 +197,17 @@ struct DownloadsView: View {
             ToolbarItemGroup(placement: .automatic) { tabActions }
         }
         .alert("Delete all downloaded music?", isPresented: $confirmingDeleteAll) {
-            Button("Delete All Downloads", role: .destructive) { downloads.removeAll() }
+            Button("Delete All Downloads", role: .destructive) {
+                downloads.removeAll()
+                deleteAllPresses += 1
+            }
             Button("Cancel", role: .cancel) {}
         } message: {
             if !downloads.batches.isEmpty {
                 Text("Downloads in progress will be cancelled.")
             }
         }
+        .sensoryFeedback(.success, trigger: deleteAllPresses)
     }
 
     /// The selected tab's actions, shared by the system toolbar and the
