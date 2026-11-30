@@ -1,3 +1,4 @@
+import CoreGraphics
 import MediaPlayer
 import XCTest
 @testable import JellyJams
@@ -82,5 +83,64 @@ final class NowPlayingCenterTests: XCTestCase {
         NowPlayingCenter.shared.clear()
 
         XCTAssertNil(MPNowPlayingInfoCenter.default().nowPlayingInfo)
+    }
+
+    /// The lock-screen title used to vanish for good after a burst of skips.
+    /// The artwork load patches the Now Playing dictionary asynchronously; it
+    /// once read the centre back, and during rapid track swaps the system can
+    /// have cleared `nowPlayingInfo` to nil by then — so the patch published an
+    /// artwork-only dictionary and dropped the title. The load must patch the
+    /// last dictionary *we* published instead, which always carries the title.
+    func testArtworkLoadKeepsTheTitleWhenTheSystemClearsNowPlayingInfo() async {
+        // A cache hit makes the artwork load apply synchronously inside its
+        // spawned task, so the clear below lands before the patch runs — the
+        // exact interleaving a burst of skips produces.
+        let artworkURL = URL(string: "https://example.com/artwork/\(UUID().uuidString).jpg")!
+        ImageCache.shared.set(Self.image(side: 64), for: artworkURL)
+
+        NowPlayingCenter.shared.update(
+            item: TestFixtures.item(id: "song-1", name: "Whiplash"),
+            isPlaying: true,
+            currentTime: 0,
+            duration: 240,
+            artworkURL: nil,
+            localArtworkURL: artworkURL,
+            canGoNext: true,
+            canGoPrevious: false,
+            isFavourite: false,
+            isShuffled: false,
+            repeatMode: .repeatNone
+        )
+
+        // Stand in for the system clearing the centre mid-skip.
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+
+        // Let the artwork load's task run and apply its patch.
+        for _ in 0..<50 {
+            if MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyArtwork] != nil { break }
+            await Task.yield()
+        }
+
+        let info = MPNowPlayingInfoCenter.default().nowPlayingInfo
+        XCTAssertEqual(info?[MPMediaItemPropertyTitle] as? String, "Whiplash")
+        XCTAssertNotNil(info?[MPMediaItemPropertyArtwork])
+    }
+
+    // MARK: - Helpers
+
+    /// A solid-colour image for seeding the cache, like ``ImageCacheTests``.
+    private static func image(side: Int) -> PlatformImage {
+        let context = CGContext(
+            data: nil,
+            width: side,
+            height: side,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        context.setFillColor(CGColor(red: 0.2, green: 0.5, blue: 0.8, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: side, height: side))
+        return PlatformImage(decodedCGImage: context.makeImage()!)
     }
 }

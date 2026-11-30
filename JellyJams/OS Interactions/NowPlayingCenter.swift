@@ -39,6 +39,12 @@ final class NowPlayingCenter {
     private var didConfigure = false
     private var artworkURL: URL?
     private var localArtworkURL: URL?
+    /// The last complete Now Playing dictionary this object published. The
+    /// artwork load patches a copy of *this* rather than reading the centre
+    /// back: during a burst of skips the system can briefly clear
+    /// `nowPlayingInfo`, and reading it back then would publish an
+    /// artwork-only dictionary — dropping the title for good.
+    private var lastInfo: [String: Any] = [:]
 
     private init() {}
 
@@ -148,11 +154,12 @@ final class NowPlayingCenter {
         if let track = item.indexNumber { info[MPMediaItemPropertyAlbumTrackNumber] = track }
 
         // Reuse existing artwork if neither source has changed.
-        if let existing = MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyArtwork],
+        if let existing = lastInfo[MPMediaItemPropertyArtwork],
            artworkURL == self.artworkURL, localArtworkURL == self.localArtworkURL {
             info[MPMediaItemPropertyArtwork] = existing
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        lastInfo = info
         #if os(macOS)
         // macOS alone reads this, and its remote controls rely on it being
         // set whenever playback starts or stops. tvOS reserves the setter
@@ -226,14 +233,19 @@ final class NowPlayingCenter {
         guard local == localArtworkURL, remote == artworkURL else { return }
         let requestHandler: @Sendable (CGSize) -> PlatformImage = { _ in image }
         let artwork = MPMediaItemArtwork(boundsSize: image.size, requestHandler: requestHandler)
-        var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
+        // Patch the last published dictionary, never a read-back of the centre:
+        // the system can have cleared `nowPlayingInfo` mid-skip, and `?? [:]`
+        // would then publish artwork alone and lose the title permanently.
+        var info = lastInfo
         info[MPMediaItemPropertyArtwork] = artwork
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        lastInfo = info
     }
 
     func clear() {
         artworkURL = nil
         localArtworkURL = nil
+        lastInfo = [:]
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         #if os(macOS)
         MPNowPlayingInfoCenter.default().playbackState = .stopped
