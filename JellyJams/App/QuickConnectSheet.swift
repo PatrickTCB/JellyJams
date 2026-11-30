@@ -52,17 +52,18 @@ struct QuickConnectSheet: View {
                         Spacer()
                     }
                     .padding(.vertical, 4)
-
+                    #if !os(tvOS)
                     Button {
                         copyCode()
                         copyPresses += 1
                     } label: {
                         Label("Copy Code", systemImage: "doc.on.doc")
                     }
-                } header: {
-                    Text("Your Code")
+                    #endif
                 } footer: {
-                    Text("Enter this code on your Jellyfin server's Quick Connect page, signed in as “\(userName)”. It expires in a couple of minutes; if it gets stale, start a new Sign In from here.")
+                    #if !os(tvOS)
+                    Text("Enter this code on your Jellyfin server's Quick Connect page, signed in as “\(userName)”. It expires in a couple of minutes.")
+                    #endif
                 }
 
                 #if os(tvOS)
@@ -70,8 +71,6 @@ struct QuickConnectSheet: View {
                 // travels as a QR code the user scans with their own device.
                 Section {
                     QuickConnectQRCode(url: quickConnectURL)
-                } header: {
-                    Text("On your server")
                 } footer: {
                     Text("Scan this with your phone or tablet, sign in as “\(userName)”, and enter the code on the Quick Connect page. Once it’s accepted, come back and press Done, then press Verify.")
                 }
@@ -80,8 +79,6 @@ struct QuickConnectSheet: View {
                     Link(destination: quickConnectURL) {
                         Label("Open Quick Connect in your browser", systemImage: "safari")
                     }
-                } header: {
-                    Text("On your server")
                 } footer: {
                     Text("This opens \(jellyfinHost.host() ?? "your Jellyfin server")/web/#/quickconnect in your default browser. Once the code is accepted, come back and press Done, then press Verify.")
                 }

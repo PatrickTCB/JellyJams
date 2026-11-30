@@ -58,36 +58,39 @@ struct QuickConnectSignInSheet: View {
                         Text("Quick Connect signs you in without a password: the server gives this app a code, and you approve it while signed in to your Jellyfin server.")
                     }
                 case .waiting(let code):
-                    Section {
-                        HStack {
-                            Spacer()
-                            Text(code)
-                                .font(.system(.largeTitle, design: .monospaced))
-                                #if !os(tvOS)
-                                .textSelection(.enabled)
-                                #endif
-                            Spacer()
-                        }
-                        .padding(.vertical, 4)
-
-                        #if !os(tvOS)
-                        Button {
-                            copyCode(code)
-                            copyPresses += 1
-                        } label: {
-                            Label("Copy Code", systemImage: "doc.on.doc")
+                    HStack {
+                        #if os(tvOS)
+                        if let quickConnectURL {
+                            QuickConnectQRCode(url: quickConnectURL)
                         }
                         #endif
-
-                        HStack(spacing: 6) {
-                            ProgressView().controlSize(.small)
-                            Text("Waiting for approval…")
+                        Section {
+                            HStack {
+                                Text(code)
+                                    .font(.system(.largeTitle, design: .monospaced))
+                                    #if !os(tvOS)
+                                    .textSelection(.enabled)
+                                    #endif
+                                Spacer()
+                            }
+                            .padding(.vertical, 4)
+                            
+                            #if !os(tvOS)
+                            Button {
+                                copyCode(code)
+                                copyPresses += 1
+                            } label: {
+                                Label("Copy Code", systemImage: "doc.on.doc")
+                            }
+                            HStack(spacing: 6) {
+                                ProgressView().controlSize(.small)
+                                Text("Waiting for approval…")
+                            }
+                            .foregroundStyle(.secondary)
+                            #endif
+                        } footer: {
+                            Text("Enter this code on your Jellyfin server’s Quick Connect page.")
                         }
-                        .foregroundStyle(.secondary)
-                    } header: {
-                        Text("Your Code")
-                    } footer: {
-                        Text("Enter this code on your Jellyfin server’s Quick Connect page. The account that approves it is the one Jelly Jams signs in as. Codes expire after a couple of minutes.")
                     }
                 case .failed(let message):
                     Section {
@@ -99,23 +102,14 @@ struct QuickConnectSignInSheet: View {
 
                 if let quickConnectURL {
                     Section {
-                        #if os(tvOS)
-                        // tvOS has no browser to hand the URL to, so the
-                        // address travels as a QR code the user scans with
-                        // their own device.
-                        QuickConnectQRCode(url: quickConnectURL)
-                        #else
                         Link(destination: quickConnectURL) {
                             Label("Open Quick Connect in your browser", systemImage: "safari")
                         }
-                        #endif
-                    } header: {
-                        Text("On your server")
                     } footer: {
                         #if os(tvOS)
-                        Text("Scan this with your phone’s camera and sign in to your Jellyfin server, then enter the code on its Quick Connect page. Once it’s approved, Jelly Jams signs in here automatically.")
+                        Text("Scan this with your phone’s camera, sign in to your Jellyfin server, and enter the code on its Quick Connect page.")
                         #else
-                        Text("Opens \(quickConnectURL.host() ?? "your Jellyfin server")/web/#/quickconnect in your default browser — sign in there if you aren’t already, then enter the code. Once it’s approved, Jelly Jams signs in here automatically.")
+                        Text("Opens \(quickConnectURL.host() ?? "your Jellyfin server")/web/#/quickconnect in your default browser. Then sign in there if you aren’t already, and enter the code.")
                         #endif
                     }
                 }
