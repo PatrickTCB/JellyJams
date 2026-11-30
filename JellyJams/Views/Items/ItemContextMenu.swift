@@ -220,9 +220,9 @@ struct ItemContextMenu: ViewModifier {
                 }
                 switch action {
                 case .play:
-                    player.play(tracks)
+                    player.play(tracks, source: item)
                 case .shuffle:
-                    player.play(tracks, shuffled: true)
+                    player.play(tracks, shuffled: true, source: item)
                 case .playNext:
                     player.playNext(tracks)
                 case .addToQueue:

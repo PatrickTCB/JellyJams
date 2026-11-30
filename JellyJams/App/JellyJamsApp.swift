@@ -72,6 +72,7 @@ struct JellyJamsApp: App {
                 .environment(services.playerPresentation)
                 .environment(services.playlistStore)
                 .environment(services.libraryCache)
+                .environment(services.libraryRouter)
                 .environment(services.favourites)
                 .environment(services.bans)
                 .environment(services.settingsPresentation)

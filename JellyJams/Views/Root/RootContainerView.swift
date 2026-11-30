@@ -7,6 +7,7 @@ import SwiftUI
 struct RootContainerView: View {
     @Environment(SessionStore.self) private var session
     @Environment(PlayerController.self) private var player
+    @Environment(LibraryRouter.self) private var router
     @Environment(FavouriteStore.self) private var favourites
     #if !os(tvOS)
     @Environment(DownloadStore.self) private var downloads
@@ -129,6 +130,21 @@ struct RootContainerView: View {
         // pushes. Sheets are their own presentations and wear the modifier
         // themselves — see ``remotePlayPause()``.
         .remotePlayPause()
+        #if !os(tvOS)
+        // Publish the listen for Handoff while a track is loaded. The system
+        // re-runs the update right before continuation, so the payload names
+        // the current anchor — the source collection, else the track's album.
+        .userActivity(PlaybackHandoff.activityType, isActive: player.currentItem != nil) { activity in
+            PlaybackHandoff.configure(activity, target: player.handoffTarget)
+        }
+        // A continuation from another device opens the item it names. Only
+        // meaningful once signed in: the identifier resolves against this
+        // device's server, and a signed-out launch lands on the login screen.
+        .onContinueUserActivity(PlaybackHandoff.activityType) { activity in
+            guard session.isSignedIn, let target = PlaybackHandoff.target(from: activity) else { return }
+            router.open(target)
+        }
+        #endif
         #if os(tvOS)
         // Classic Siri's playback hand-offs from the JellyJamsSiri extension
         // land here, whichever screen is showing — including the login

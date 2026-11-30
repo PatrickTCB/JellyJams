@@ -41,6 +41,10 @@
 	</dict>
 	<key>NSHumanReadableCopyright</key>
 	<string>Jelly Jams — a native Jellyfin music client.</string>
+	<key>NSUserActivityTypes</key>
+	<array>
+		<string>net.aseriesoftubes.JellyJams.playback</string>
+	</array>
 	<key>NSSiriUsageDescription</key>
 	<string>Jelly Jams uses Siri to let you play music with your voice.</string>
 	<key>SUEnableAutomaticChecks</key>

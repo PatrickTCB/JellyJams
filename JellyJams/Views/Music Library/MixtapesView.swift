@@ -105,7 +105,7 @@ struct MixtapesView: View {
                 guard !tracks.isEmpty else {
                     throw JellyfinError.emptyCollection(mixtapeName(mixtape))
                 }
-                player.play(tracks)
+                player.play(tracks, source: mixtape)
             } catch {
                 // The root-hosted alert, as with the context menu's actions:
                 // the failure lands long after the tap that caused it.

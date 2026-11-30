@@ -29,6 +29,12 @@ private struct PersistedQueueEntry: Codable, Sendable {
     let runtimeSeconds: Double?
 }
 
+private struct PersistedSource: Codable, Sendable {
+    let id: String
+    let type: String
+    let name: String?
+}
+
 private struct PlaybackState: Codable, Sendable {
     let queue: [PersistedQueueEntry]
     let currentIndex: Int?
@@ -36,6 +42,7 @@ private struct PlaybackState: Codable, Sendable {
     let isShuffled: Bool
     let repeatMode: RepeatMode
     let playSessionId: String
+    let source: PersistedSource?
 }
 
 /// The ticking transport position: playback time and total length.
@@ -188,6 +195,21 @@ final class PlayerController {
 
     var hasQueue: Bool { !queue.isEmpty }
 
+    /// The library item — album, artist or playlist — playback was started
+    /// from, when the caller named one. Nil for a listen that began anywhere
+    /// else (a song row, Instant Mix, Text to Tunes, Siri), which the Handoff
+    /// activity then anchors on the current track's album instead.
+    private(set) var playbackSource: BaseItemDto?
+
+    #if !os(tvOS)
+    /// Where a Handoff to another device should land: the collection playback
+    /// started from when it is one the library can open, else the current
+    /// track's album. Nil only when nothing is playing.
+    var handoffTarget: BaseItemDto? {
+        PlaybackHandoff.target(source: playbackSource, currentItem: currentItem)
+    }
+    #endif
+
     /// Whether the track currently playing is favourited, resolved through the
     /// store so a session override beats the server snapshot.
     var isCurrentItemFavourite: Bool {
@@ -338,7 +360,11 @@ final class PlayerController {
             currentTime: clock.currentTime,
             isShuffled: isShuffled,
             repeatMode: repeatMode,
-            playSessionId: playSessionId
+            playSessionId: playSessionId,
+            source: playbackSource.flatMap { item in
+                guard let id = item.id, let type = item.itemType else { return nil }
+                return PersistedSource(id: id, type: type.rawValue, name: item.name)
+            }
         )
         if let data = try? JSONEncoder().encode(state) {
             UserDefaults.standard.set(data, forKey: playbackStateKey)
@@ -403,6 +429,9 @@ final class PlayerController {
         isShuffled = state.isShuffled
         repeatMode = state.repeatMode
         playSessionId = state.playSessionId
+        playbackSource = state.source.flatMap { saved in
+            ItemType(rawValue: saved.type).map { BaseItemDto(id: saved.id, name: saved.name, type: $0) }
+        }
 
         if let index = restored.currentIndex {
             // The saved position belongs to the saved track; a stand-in
@@ -471,7 +500,7 @@ final class PlayerController {
 
     // MARK: - Transport
 
-    func play(_ items: [BaseItemDto], startAt index: Int = 0, shuffled: Bool = false) {
+    func play(_ items: [BaseItemDto], startAt index: Int = 0, shuffled: Bool = false, source: BaseItemDto? = nil) {
         let indexedAudioItems = items.enumerated().filter {
             $0.element.itemType == .audio || $0.element.itemType == nil
         }
@@ -481,6 +510,7 @@ final class PlayerController {
         // A whole new queue retires any extension still in flight for the
         // old one.
         queueGeneration = UUID()
+        playbackSource = source
         let entries = audioItems.map(QueueEntry.init)
         originalQueue = nil
         if shuffled {
@@ -696,6 +726,7 @@ final class PlayerController {
         player.replaceCurrentItem(with: nil)
         queue = []
         originalQueue = nil
+        playbackSource = nil
         currentIndex = nil
         isPlaybackRequested = false
         isPlaying = false

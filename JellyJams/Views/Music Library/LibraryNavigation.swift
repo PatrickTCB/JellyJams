@@ -36,6 +36,11 @@ final class LibraryNavigator {
 /// and genre pages whose ``SimilarItemsSection``, ``GenreChips`` and row menus
 /// push through it.
 struct LibraryNavigationStack<Root: View>: View {
+    /// An "open this item" request aimed at this stack — a Handoff continuation
+    /// the shell routed here. Nil for the ordinary browsing stacks. Pushed once
+    /// and handed back via ``onOpenRequestConsumed`` so the router can clear it.
+    var openRequest: LibraryRouter.Request? = nil
+    var onOpenRequestConsumed: (LibraryRouter.Request) -> Void = { _ in }
     @ViewBuilder var root: () -> Root
     @State private var navigator = LibraryNavigator()
 
@@ -45,5 +50,13 @@ struct LibraryNavigationStack<Root: View>: View {
                 .libraryNavigationDestinations(navigator: navigator)
         }
         .environment(navigator)
+        // `initial` covers a cold launch straight into a detail: the stack
+        // appears with the request already in hand. Clearing it afterwards
+        // re-fires this with nil, which the guard ignores.
+        .onChange(of: openRequest?.id, initial: true) { _, _ in
+            guard let request = openRequest else { return }
+            navigator.open(request.item)
+            onOpenRequestConsumed(request)
+        }
     }
 }

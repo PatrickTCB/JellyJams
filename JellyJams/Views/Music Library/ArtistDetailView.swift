@@ -29,8 +29,8 @@ struct ArtistDetailView: View {
                     subtitle: Format.albumAndSongCount(overview.albums.count, overview.songCount),
                     isCircular: true,
                     canPlay: !overview.playbackSample.isEmpty,
-                    onPlay: { player.play(overview.playbackSample) },
-                    onShuffle: { player.play(overview.playbackSample, shuffled: true) },
+                    onPlay: { player.play(overview.playbackSample, source: artist) },
+                    onShuffle: { player.play(overview.playbackSample, shuffled: true, source: artist) },
                     topFocus: $isTopFocused
                 )
                 .remoteFocusSection()
@@ -151,9 +151,9 @@ struct ArtistDetailView: View {
                             && index == group.tracks.count - 1
                             ? { isTopFocused = true } : nil
                     ) {
-                        player.play(group.tracks, startAt: index)
+                        player.play(group.tracks, startAt: index, source: group.album)
                     }
-                    .remotePlayAction { player.play(group.tracks, startAt: index) }
+                    .remotePlayAction { player.play(group.tracks, startAt: index, source: group.album) }
                 }
             }
         }
@@ -178,7 +178,7 @@ struct ArtistDetailView: View {
                     guard !tracks.isEmpty else {
                         throw JellyfinError.emptyCollection(album.displayName)
                     }
-                    player.play(tracks)
+                    player.play(tracks, source: album)
                 } catch where !error.isCancellation {
                     playlistStore.presentActionError(error.userFacingMessage)
                 } catch {}

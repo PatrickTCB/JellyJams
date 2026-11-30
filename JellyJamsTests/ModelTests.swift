@@ -569,3 +569,66 @@ final class ErrorClassificationTests: XCTestCase {
         )
     }
 }
+
+#if !os(tvOS)
+/// The Handoff anchor: the collection playback started from, else the current
+/// track's album — and the payload that carries it to another device.
+final class PlaybackHandoffTests: XCTestCase {
+    private func track(albumID: String?) -> BaseItemDto {
+        BaseItemDto(album: "Album", albumID: albumID, id: "t", name: "Song", type: .audio)
+    }
+
+    func testTargetPrefersANavigableSource() {
+        let current = track(albumID: "al")
+        for type in [ItemType.musicAlbum, .musicArtist, .playlist] {
+            let source = BaseItemDto(id: "src", name: "Source", type: type)
+            XCTAssertEqual(PlaybackHandoff.target(source: source, currentItem: current)?.id, "src")
+            XCTAssertEqual(PlaybackHandoff.target(source: source, currentItem: current)?.itemType, type)
+        }
+    }
+
+    func testTargetFallsBackToTheCurrentTracksAlbum() {
+        let current = track(albumID: "al")
+        XCTAssertEqual(PlaybackHandoff.target(source: nil, currentItem: current)?.id, "al")
+        XCTAssertEqual(PlaybackHandoff.target(source: nil, currentItem: current)?.itemType, .musicAlbum)
+        // A source the library has no detail screen for falls back too.
+        let song = BaseItemDto(id: "s", name: "Song", type: .audio)
+        XCTAssertEqual(PlaybackHandoff.target(source: song, currentItem: current)?.id, "al")
+    }
+
+    func testTargetIsNilWithNothingToAnchorOn() {
+        XCTAssertNil(PlaybackHandoff.target(source: nil, currentItem: nil))
+        XCTAssertNil(PlaybackHandoff.target(source: nil, currentItem: track(albumID: nil)))
+    }
+
+    func testConfigureAndParseRoundTrip() throws {
+        let target = BaseItemDto(id: "al", name: "Album", type: .musicAlbum)
+        let activity = NSUserActivity(activityType: PlaybackHandoff.activityType)
+
+        PlaybackHandoff.configure(activity, target: target)
+
+        XCTAssertTrue(activity.isEligibleForHandoff)
+        let parsed = try XCTUnwrap(PlaybackHandoff.target(from: activity))
+        XCTAssertEqual(parsed.id, "al")
+        XCTAssertEqual(parsed.itemType, .musicAlbum)
+        XCTAssertEqual(parsed.name, "Album")
+    }
+
+    func testConfigureWithNoTargetClearsThePayload() {
+        let activity = NSUserActivity(activityType: PlaybackHandoff.activityType)
+        PlaybackHandoff.configure(activity, target: BaseItemDto(id: "al", name: "Album", type: .musicAlbum))
+        PlaybackHandoff.configure(activity, target: nil)
+        XCTAssertNil(PlaybackHandoff.target(from: activity))
+    }
+
+    func testParseRejectsMissingOrNonNavigablePayloads() {
+        let empty = NSUserActivity(activityType: PlaybackHandoff.activityType)
+        XCTAssertNil(PlaybackHandoff.target(from: empty))
+
+        // A type the library cannot open never resolves, even if it arrives.
+        let song = NSUserActivity(activityType: PlaybackHandoff.activityType)
+        PlaybackHandoff.configure(song, target: BaseItemDto(id: "s", name: "Song", type: .audio))
+        XCTAssertNil(PlaybackHandoff.target(from: song))
+    }
+}
+#endif

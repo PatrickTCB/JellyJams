@@ -22,6 +22,7 @@ final class AppServices {
     let playerPresentation = PlayerPresentation()
     let playlistStore = PlaylistStore()
     let libraryCache = LibraryCache()
+    let libraryRouter = LibraryRouter()
     let favourites = FavouriteStore()
     let bans = BanStore()
     let queueExtender = QueueExtender()

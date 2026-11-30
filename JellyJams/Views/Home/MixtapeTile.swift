@@ -49,7 +49,7 @@ enum MixtapePlayback {
                 guard !tracks.isEmpty else {
                     throw JellyfinError.emptyCollection(mixtapeName)
                 }
-                player.play(tracks)
+                player.play(tracks, source: mixtape)
             } catch {
                 playlistStore.presentActionError(error.userFacingMessage)
             }

@@ -309,9 +309,9 @@ struct TrackListDetail: View {
             onRemoveFromPlaylist: isEditablePlaylist ? { removeFromPlaylist(track) } : nil,
             onWrapDown: focusBottom == .tracks && index == items.count - 1 ? { isTopFocused = true } : nil
         ) {
-            player.play(items, startAt: index)
+            player.play(items, startAt: index, source: headerItem)
         }
-        .remotePlayAction { player.play(items, startAt: index) }
+        .remotePlayAction { player.play(items, startAt: index, source: headerItem) }
     }
 
     /// On tvOS the single press belongs to playback: there is no selection
@@ -412,7 +412,7 @@ struct TrackListDetail: View {
             playButton
 
             Button {
-                player.play(tracks, shuffled: true)
+                player.play(tracks, shuffled: true, source: headerItem)
             } label: {
                 Image(systemName: "shuffle")
             }
@@ -447,7 +447,7 @@ struct TrackListDetail: View {
     /// The header's Play button — the remote's wrap-to-top focus target.
     @ViewBuilder private var playButton: some View {
         let button = Button {
-            player.play(tracks)
+            player.play(tracks, source: headerItem)
         } label: {
             Image(systemName: "play.fill")
         }

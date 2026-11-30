@@ -69,6 +69,42 @@ final class PlayerQueueTests: XCTestCase {
         XCTAssertEqual(player.currentItem?.id, "b", "The caller asked for the item at index 2")
     }
 
+    // MARK: - Playback source (Handoff anchor)
+
+    func testPlayRecordsTheNamedSource() {
+        let player = makePlayer()
+        let album = TestFixtures.item(id: "al", type: .musicAlbum)
+
+        player.play([TestFixtures.item(id: "a")], source: album)
+
+        XCTAssertEqual(player.playbackSource?.id, "al")
+        #if !os(tvOS)
+        XCTAssertEqual(player.handoffTarget?.id, "al")
+        #endif
+    }
+
+    func testPlayWithoutASourceAnchorsOnTheTracksAlbum() {
+        let player = makePlayer()
+        let track = BaseItemDto(album: "Album", albumID: "al", id: "a", name: "Song", type: .audio)
+
+        player.play([track])
+
+        XCTAssertNil(player.playbackSource)
+        #if !os(tvOS)
+        XCTAssertEqual(player.handoffTarget?.id, "al")
+        XCTAssertEqual(player.handoffTarget?.itemType, .musicAlbum)
+        #endif
+    }
+
+    func testClearQueueForgetsTheSource() {
+        let player = makePlayer()
+        player.play([TestFixtures.item(id: "a")], source: TestFixtures.item(id: "al", type: .musicAlbum))
+
+        player.clearQueue()
+
+        XCTAssertNil(player.playbackSource)
+    }
+
     func testPlayIgnoresACollectionWithNoPlayableTracks() {
         let player = makePlayer()
 

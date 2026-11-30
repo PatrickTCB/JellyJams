@@ -48,7 +48,7 @@ struct HomeItemTile: View {
                     guard !tracks.isEmpty else {
                         throw JellyfinError.emptyCollection(item.displayName)
                     }
-                    player.play(tracks)
+                    player.play(tracks, source: item)
                 } catch where !error.isCancellation {
                     playlistStore.presentActionError(error.userFacingMessage)
                 } catch {}

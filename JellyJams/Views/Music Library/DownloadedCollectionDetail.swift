@@ -91,8 +91,8 @@ struct DownloadedArtistDetail: View {
                     isCircular: true,
                     localArtworkURL: downloads.localArtworkURL(for: artist),
                     canPlay: !songs.isEmpty,
-                    onPlay: { player.play(songs) },
-                    onShuffle: { player.play(songs, shuffled: true) }
+                    onPlay: { player.play(songs, source: artist.item) },
+                    onShuffle: { player.play(songs, shuffled: true, source: artist.item) }
                 )
 
                 if !albums.isEmpty {
