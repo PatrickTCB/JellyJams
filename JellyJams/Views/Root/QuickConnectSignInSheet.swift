@@ -35,6 +35,13 @@ struct QuickConnectSignInSheet: View {
     /// Abandons the flow and closes the sheet.
     let onCancel: () -> Void
 
+    #if !os(tvOS)
+    /// A press event for the Copy Code button's haptic — the queue's Clear
+    /// arrangement: the copy is synchronous and silent, so the feeling is
+    /// the confirmation.
+    @State private var copyPresses = 0
+    #endif
+
     var body: some View {
         NavigationStack {
             List {
@@ -65,6 +72,7 @@ struct QuickConnectSignInSheet: View {
                         #if !os(tvOS)
                         Button {
                             copyCode(code)
+                            copyPresses += 1
                         } label: {
                             Label("Copy Code", systemImage: "doc.on.doc")
                         }
@@ -121,6 +129,11 @@ struct QuickConnectSignInSheet: View {
                 }
             }
         }
+        #if !os(tvOS)
+        // On the stack, not the button: the waiting section can swap for a
+        // failure at any moment, taking the Copy button with it.
+        .sensoryFeedback(.success, trigger: copyPresses)
+        #endif
         #if os(tvOS)
         .frame(minWidth: 1280, minHeight: 720)
         #elseif os(macOS)

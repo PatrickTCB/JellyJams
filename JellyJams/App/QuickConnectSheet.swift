@@ -31,6 +31,11 @@ struct QuickConnectSheet: View {
 
     @Environment(\.dismiss) private var dismiss
 
+    /// A press event for the Copy Code button's haptic — the queue's Clear
+    /// arrangement: the copy is synchronous and silent, so the feeling is
+    /// the confirmation.
+    @State private var copyPresses = 0
+
     var body: some View {
         NavigationStack {
             List {
@@ -48,6 +53,7 @@ struct QuickConnectSheet: View {
 
                     Button {
                         copyCode()
+                        copyPresses += 1
                     } label: {
                         Label("Copy Code", systemImage: "doc.on.doc")
                     }
@@ -90,6 +96,7 @@ struct QuickConnectSheet: View {
                 }
             }
         }
+        .sensoryFeedback(.success, trigger: copyPresses)
         #if os(tvOS)
         .frame(minWidth:1280, idealWidth: 1920, minHeight: 720, idealHeight: 1080)
         #else
