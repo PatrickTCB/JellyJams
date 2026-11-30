@@ -27,8 +27,9 @@ struct QuickConnectSignInSheet: View {
 
     let state: State
     /// The server the code belongs to, for the browser link — or, on tvOS,
-    /// the address to open on another device. Nil while the typed address
-    /// has not parsed; the flow reports that as a failure of its own.
+    /// the address the QR code hands to the user's own device. Nil while
+    /// the typed address has not parsed; the flow reports that as a failure
+    /// of its own.
     let jellyfinHost: URL?
     /// Starts a fresh flow — a new code — after a failure.
     let onRetry: () -> Void
@@ -99,10 +100,10 @@ struct QuickConnectSignInSheet: View {
                 if let quickConnectURL {
                     Section {
                         #if os(tvOS)
-                        // tvOS has no browser to hand the URL to, so show the
-                        // address to open on another device instead of a link.
-                        Text(quickConnectURL.absoluteString)
-                            .font(.callout)
+                        // tvOS has no browser to hand the URL to, so the
+                        // address travels as a QR code the user scans with
+                        // their own device.
+                        QuickConnectQRCode(url: quickConnectURL)
                         #else
                         Link(destination: quickConnectURL) {
                             Label("Open Quick Connect in your browser", systemImage: "safari")
@@ -112,7 +113,7 @@ struct QuickConnectSignInSheet: View {
                         Text("On your server")
                     } footer: {
                         #if os(tvOS)
-                        Text("On another device, open this address and sign in to your Jellyfin server, then enter the code on its Quick Connect page. Once it’s approved, Jelly Jams signs in here automatically.")
+                        Text("Scan this with your phone’s camera and sign in to your Jellyfin server, then enter the code on its Quick Connect page. Once it’s approved, Jelly Jams signs in here automatically.")
                         #else
                         Text("Opens \(quickConnectURL.host() ?? "your Jellyfin server")/web/#/quickconnect in your default browser — sign in there if you aren’t already, then enter the code. Once it’s approved, Jelly Jams signs in here automatically.")
                         #endif

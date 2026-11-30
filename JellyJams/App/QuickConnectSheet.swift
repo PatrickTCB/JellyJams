@@ -18,7 +18,9 @@ import AppKit
 /// The link opens in the system's default browser rather than any webview:
 /// logging in to the Jellyfin server belongs to the server, and a code
 /// typed into a webview the app could inspect is a code the app is
-/// standing between.
+/// standing between. On tvOS, where there is no browser, the address
+/// travels as a QR code (``QuickConnectQRCode``) the user scans with their
+/// own device — the same hand-off.
 struct QuickConnectSheet: View {
     /// The account whose sign-in the server should be showing while the
     /// code is typed, for the instructions to name it.
@@ -64,15 +66,14 @@ struct QuickConnectSheet: View {
                 }
 
                 #if os(tvOS)
-                // tvOS has no browser to hand the URL to, so show the address
-                // to open on another device instead of a link.
+                // tvOS has no browser to hand the URL to, so the address
+                // travels as a QR code the user scans with their own device.
                 Section {
-                    Text(quickConnectURL.absoluteString)
-                        .font(.callout)
+                    QuickConnectQRCode(url: quickConnectURL)
                 } header: {
                     Text("On your server")
                 } footer: {
-                    Text("On another device, open this address and enter the code, signed in as “\(userName)”. Once it’s accepted, come back and press Done, then press Verify.")
+                    Text("Scan this with your phone or tablet, sign in as “\(userName)”, and enter the code on the Quick Connect page. Once it’s accepted, come back and press Done, then press Verify.")
                 }
                 #else
                 Section {

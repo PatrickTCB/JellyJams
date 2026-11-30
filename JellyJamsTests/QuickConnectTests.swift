@@ -1,5 +1,9 @@
 import Foundation
 import XCTest
+#if os(tvOS)
+import CoreImage
+import UIKit
+#endif
 @testable import JellyJams
 
 /// The Quick Connect endpoints as the sign-in flow uses them: the enabled
@@ -394,3 +398,43 @@ final class QuickConnectSignInTests: XCTestCase {
         }
     }
 }
+
+#if os(tvOS)
+/// The Quick Connect QR code as a scanner sees it: generated the way the
+/// tvOS sheets generate it, then decoded with Apple's own QR detector. The
+/// message that comes back must be the address verbatim — the SPA's
+/// `#/quickconnect` fragment route included, since a scanner that drops the
+/// fragment lands on the server's home page instead of the code's page.
+final class QuickConnectQRCodeTests: XCTestCase {
+    func testQRCodeCarriesTheQuickConnectPageIncludingTheFragmentRoute() throws {
+        let url = try XCTUnwrap(URL(string: "https://jellyfin.example.com/web/#/quickconnect"))
+        let image = try XCTUnwrap(QuickConnectQRCode.image(for: url))
+        XCTAssertEqual(try decodedMessage(of: image), url.absoluteString)
+    }
+
+    func testQRCodeCarriesALocalAddressWithPort() throws {
+        let url = try XCTUnwrap(URL(string: "http://192.168.1.20:8096/web/#/quickconnect"))
+        let image = try XCTUnwrap(QuickConnectQRCode.image(for: url))
+        XCTAssertEqual(try decodedMessage(of: image), url.absoluteString)
+    }
+
+    func testQRCodeCarriesAServerUnderASubpath() throws {
+        let url = try XCTUnwrap(URL(string: "https://media.example.com/jellyfin/web/#/quickconnect"))
+        let image = try XCTUnwrap(QuickConnectQRCode.image(for: url))
+        XCTAssertEqual(try decodedMessage(of: image), url.absoluteString)
+    }
+
+    /// Reads the code back the way a camera would: Apple's QR detector over
+    /// the rendered bitmap, first feature's message.
+    private func decodedMessage(of image: UIImage) throws -> String {
+        let ciImage = try XCTUnwrap(CIImage(image: image))
+        let detector = try XCTUnwrap(CIDetector(
+            ofType: CIDetectorTypeQRCode,
+            context: nil,
+            options: [CIDetectorAccuracy: CIDetectorAccuracyHigh]
+        ))
+        let feature = try XCTUnwrap(detector.features(in: ciImage).first as? CIQRCodeFeature)
+        return try XCTUnwrap(feature.messageString)
+    }
+}
+#endif
