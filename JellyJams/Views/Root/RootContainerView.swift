@@ -7,6 +7,7 @@ import SwiftUI
 struct RootContainerView: View {
     @Environment(SessionStore.self) private var session
     @Environment(PlayerController.self) private var player
+    @Environment(PlayerPresentation.self) private var playerPresentation
     @Environment(LibraryRouter.self) private var router
     @Environment(FavouriteStore.self) private var favourites
     #if !os(tvOS)
@@ -126,17 +127,17 @@ struct RootContainerView: View {
         .sensoryFeedback(trigger: bans.banOutcome) { _, outcome in
             outcome.map { $0.succeeded ? SensoryFeedback.success : .error }
         }
-        // Playback's start and stop are felt wherever they come from — the
-        // transport button, a track tap, Siri, CarPlay, the lock screen, the
-        // queue running out — so the trigger is the player's own state rather
-        // than a press, hosted here on the view that stays put under every
-        // screen and sheet. Reading the state at press time raced the periodic
-        // time observer, which rewrites `isPlaying` from `timeControlStatus`;
-        // triggering on the transition itself fires only on a real change (the
-        // observer's twice-a-second refresh notifies no one when the value
-        // stands), so the feeling always matches the transport.
-        .sensoryFeedback(trigger: player.isPlaying) { _, isPlaying in
-            isPlaying ? .start : .stop
+        // Playback's start and stop are felt wherever they come from — a track
+        // tap, Siri, CarPlay, the lock screen, the queue running out — so the
+        // trigger is the player's own state rather than a press: reading the
+        // state at press time raced the periodic time observer, which rewrites
+        // `isPlaying` from `timeControlStatus`, while triggering on the
+        // transition fires only on a real change. A heavy impact makes it
+        // unmistakable. While the player is up it answers from ``PlayerView``
+        // itself (the active presentation), so this stands down then to keep
+        // the two from double-firing.
+        .sensoryFeedback(trigger: player.isPlaying) { _, _ in
+            playerPresentation.isShowingPlayer ? nil : SensoryFeedback.impact(weight: .heavy, intensity: 1)
         }
         // The Siri Remote's play/pause button, for every screen the shell
         // pushes. Sheets are their own presentations and wear the modifier

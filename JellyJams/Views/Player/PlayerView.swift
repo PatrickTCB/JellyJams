@@ -238,8 +238,7 @@ struct PlayerView: View {
             .buttonStyle(.plain)
 
             // The start/stop haptic answers the player's state, not this
-            // press, and lives on the root so every start is felt wherever
-            // it came from — see ``RootContainerView``.
+            // press — see the feedback on the transport below.
             Button { player.togglePlayPause() } label: {
                 Image(systemName: player.isPlaying ? "pause.circle.fill" : "play.circle.fill")
                     .font(.system(size: 64))
@@ -256,6 +255,15 @@ struct PlayerView: View {
             .disabled(!player.canGoNext)
         }
         .remoteFocusSection()
+        // While the player is up it is the active presentation, so the
+        // play/pause feeling answers from here — a heavy impact on any start
+        // or stop, triggered by the player's state rather than the press. The
+        // root hosts the same feeling for every other source and stands down
+        // while the player is showing, so the two never double-fire (see
+        // ``RootContainerView``).
+        .sensoryFeedback(trigger: player.isPlaying) { _, _ in
+            .impact(weight: .heavy, intensity: 1)
+        }
     }
 
     @ViewBuilder private var secondaryControls: some View {
