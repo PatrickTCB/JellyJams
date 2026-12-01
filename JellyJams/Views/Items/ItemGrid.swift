@@ -42,6 +42,11 @@ struct ItemGrid: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
+                // One focus target for the remote: the section's full-width
+                // frame sits below the bar's buttons even when a lone tile
+                // hugs the far left, so down from Refresh/Account always
+                // enters the grid however few items it holds.
+                .remoteFocusSection()
                 if model.isLoading {
                     ProgressView().padding(.vertical, 24)
                 } else if let error = model.errorMessage, !model.isEmpty {
