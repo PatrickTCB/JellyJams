@@ -102,9 +102,11 @@ struct QuickConnectSignInSheet: View {
 
                 if let quickConnectURL {
                     Section {
+                        #if !os(tvOS)
                         Link(destination: quickConnectURL) {
                             Label("Open Quick Connect in your browser", systemImage: "safari")
                         }
+                        #endif
                     } footer: {
                         #if os(tvOS)
                         Text("Scan this with your phone’s camera, sign in to your Jellyfin server, and enter the code on its Quick Connect page.")
