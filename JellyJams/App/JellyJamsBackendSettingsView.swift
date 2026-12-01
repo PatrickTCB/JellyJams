@@ -55,6 +55,10 @@ struct JellyJamsBackendSettingsView: View {
     /// so it must never be a half-typed host.
     @State private var addressDraft: String?
     @State private var saveStatus: SaveStatus?
+    /// The last Verify's outcome, for the button's sensory feedback. Kept
+    /// apart from ``saveStatus`` so a Sign In or Sign Out moving the status
+    /// line never fires Verify's feeling.
+    @State private var verifyOutcome: VerifyOutcome?
     /// The normalised address the pending Quick Connect flow was started
     /// against, and the one Verify asks while it is pending. A flow belongs
     /// to a backend as much as a registration does, and the typed draft is
@@ -113,6 +117,22 @@ struct JellyJamsBackendSettingsView: View {
         /// The backend deleted the account, and the app forgot the backend.
         case accountDeleted
         case failed(String)
+    }
+
+    /// One completed Verify, as the button's sensory feedback reports it.
+    /// Every outcome carries a fresh token so two identical results in a
+    /// row still change the trigger — and fire — for each press.
+    private struct VerifyOutcome: Equatable {
+        enum Kind {
+            /// The account is on the books and the app adopted the backend.
+            case registered
+            /// The flow is still waiting on the user: the code went back up.
+            case inProgress
+            /// The ask failed, or the flow came back expired.
+            case failed
+        }
+        let kind: Kind
+        let token = UUID()
     }
 
     var body: some View {
@@ -224,6 +244,15 @@ struct JellyJamsBackendSettingsView: View {
 
             Button("Verify") { verify() }
                     .disabled(!canVerify)
+                    .sensoryFeedback(trigger: verifyOutcome) { _, outcome in
+                        outcome.map {
+                            switch $0.kind {
+                            case .registered: SensoryFeedback.success
+                            case .inProgress: .warning
+                            case .failed: .error
+                            }
+                        }
+                    }
 
             Button("Sign Out", role: .destructive) {
                 alsoDeletesAccount = false
@@ -395,12 +424,15 @@ struct JellyJamsBackendSettingsView: View {
     /// and a plain explanation asking for a Sign In when it did not — a
     /// Verify standing alone must not wipe a registration that is not
     /// actually known to be gone. Other refusals land on the failure line
-    /// beside the address.
+    /// beside the address. The outcome is felt as well as seen: success
+    /// when the registration lands, a warning when the code goes back up,
+    /// and an error when the ask fails.
     private func verify() {
         guard let userID = session.currentUser?.id else { return }
         let address = verifyTargetAddress.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !address.isEmpty else {
             saveStatus = .failed("Enter the backend's address above, then press Verify.")
+            verifyOutcome = VerifyOutcome(kind: .failed)
             return
         }
         let baseURL: URL
@@ -408,6 +440,7 @@ struct JellyJamsBackendSettingsView: View {
             baseURL = try JellyJamsBackend.normalizeAddress(address)
         } catch {
             saveStatus = .failed(error.userFacingMessage)
+            verifyOutcome = VerifyOutcome(kind: .failed)
             return
         }
         // The pop-up's local sign-out is only owed when this sheet's own
@@ -427,7 +460,16 @@ struct JellyJamsBackendSettingsView: View {
                 if !(answer.saved && !answer.inProgress) {
                     pendingSignInAddress = baseURL.absoluteString
                 }
-                if settle(answer, at: baseURL) { await refresh() }
+                if settle(answer, at: baseURL) {
+                    verifyOutcome = VerifyOutcome(kind: .registered)
+                    await refresh()
+                } else if case .awaitingVerification = saveStatus {
+                    // The code went back up: the user's half is still
+                    // outstanding, which is a warning, not an error.
+                    verifyOutcome = VerifyOutcome(kind: .inProgress)
+                } else {
+                    verifyOutcome = VerifyOutcome(kind: .failed)
+                }
             } catch let error as BackendError where error.isQuickConnectExpired {
                 if askedAboutThePendingFlow {
                     saveStatus = nil
@@ -435,8 +477,10 @@ struct JellyJamsBackendSettingsView: View {
                 } else {
                     saveStatus = .failed("The backend doesn't know this account yet. Press Sign In above to start the Quick Connect flow it needs.")
                 }
+                verifyOutcome = VerifyOutcome(kind: .failed)
             } catch {
                 saveStatus = .failed(error.userFacingMessage)
+                verifyOutcome = VerifyOutcome(kind: .failed)
             }
         }
     }

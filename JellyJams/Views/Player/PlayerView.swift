@@ -19,10 +19,6 @@ struct PlayerView: View {
     @State private var scrubTime: Double = 0
     @State private var showingQueue = false
     @State private var isPresentingLyrics = false
-    /// A press event, not playback state: bumped on every play/pause press
-    /// so the haptic answers the press. `isPlaying` also flips from
-    /// interruptions, remote commands and track ends — no tap, no haptic.
-    @State private var playPausePresses = 0
     #if os(tvOS)
     /// Whether the scrubber row holds the remote's focus, so it can show a
     /// highlight and so leaving the row mid-scrub commits the pending seek.
@@ -241,19 +237,14 @@ struct PlayerView: View {
             }
             .buttonStyle(.plain)
 
-            Button {
-                player.togglePlayPause()
-                playPausePresses += 1
-            } label: {
+            // The start/stop haptic answers the player's state, not this
+            // press, and lives on the root so every start is felt wherever
+            // it came from — see ``RootContainerView``.
+            Button { player.togglePlayPause() } label: {
                 Image(systemName: player.isPlaying ? "pause.circle.fill" : "play.circle.fill")
                     .font(.system(size: 64))
             }
             .buttonStyle(.plain)
-            // pause()/resume() set isPlaying synchronously, so the direction
-            // read here is the press's own outcome.
-            .sensoryFeedback(trigger: playPausePresses) { _, _ in
-                player.isPlaying ? .start : .stop
-            }
             #if !os(tvOS)
             .keyboardShortcut(.space, modifiers: [])
             #endif

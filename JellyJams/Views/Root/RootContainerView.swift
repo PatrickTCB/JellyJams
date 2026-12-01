@@ -126,6 +126,18 @@ struct RootContainerView: View {
         .sensoryFeedback(trigger: bans.banOutcome) { _, outcome in
             outcome.map { $0.succeeded ? SensoryFeedback.success : .error }
         }
+        // Playback's start and stop are felt wherever they come from — the
+        // transport button, a track tap, Siri, CarPlay, the lock screen, the
+        // queue running out — so the trigger is the player's own state rather
+        // than a press, hosted here on the view that stays put under every
+        // screen and sheet. Reading the state at press time raced the periodic
+        // time observer, which rewrites `isPlaying` from `timeControlStatus`;
+        // triggering on the transition itself fires only on a real change (the
+        // observer's twice-a-second refresh notifies no one when the value
+        // stands), so the feeling always matches the transport.
+        .sensoryFeedback(trigger: player.isPlaying) { _, isPlaying in
+            isPlaying ? .start : .stop
+        }
         // The Siri Remote's play/pause button, for every screen the shell
         // pushes. Sheets are their own presentations and wear the modifier
         // themselves — see ``remotePlayPause()``.

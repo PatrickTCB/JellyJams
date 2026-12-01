@@ -63,6 +63,10 @@ struct ReorderableHomeItemRow<Item: Identifiable, Content: View>: View where Ite
     var move: (Item, Int) -> Void
     var content: (Item) -> Content
 
+    /// Bumped at both ends of a reorder — the long-press lift that starts it
+    /// and the drop that settles it — so each is felt as an alignment tick.
+    @State private var reorderFeedback = 0
+
     init(
         items: [Item],
         move: @escaping (Item, Int) -> Void,
@@ -91,6 +95,10 @@ struct ReorderableHomeItemRow<Item: Identifiable, Content: View>: View where Ite
                     ZStack {
                         content(item)
                     }
+                    // The lift that starts a reorder is a long press on iOS;
+                    // feel the tile pick up. (macOS lifts on click-drag, which
+                    // a long press does not catch — its drop is still felt.)
+                    .onLongPressGesture { reorderFeedback += 1 }
                 }
                 .reorderable()
             }
@@ -102,8 +110,10 @@ struct ReorderableHomeItemRow<Item: Identifiable, Content: View>: View where Ite
             // UI event on the main actor.
             MainActor.assumeIsolated {
                 moveTile(within: difference)
+                reorderFeedback += 1
             }
         }
+        .sensoryFeedback(.alignment, trigger: reorderFeedback)
         #endif
     }
 

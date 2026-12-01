@@ -14,6 +14,11 @@ struct ItemGrid: View {
     /// other than what the server named them. See ``ItemGridCell/title``.
     var title: ((BaseItemDto) -> String)?
 
+    /// Bumped by a cell's long press — the gesture that opens its context
+    /// menu — so the grid answers the press with a selection tick, the peek
+    /// vibration 3D Touch phones gave for free.
+    @State private var longPresses = 0
+
     var body: some View {
         ScrollView {
             TVScrollingBarSlot()
@@ -33,6 +38,7 @@ struct ItemGrid: View {
                             cell(for: item)
                                 .buttonStyle(.plain)
                                 .itemContextMenu(for: item)
+                                .onLongPressGesture { longPresses += 1 }
                                 .task(id: model.settledLoads) { await model.loadMoreIfNeeded(item) }
                         }
                     }
@@ -68,6 +74,7 @@ struct ItemGrid: View {
             }
         }
         .gridRefreshAction { await model.reload() }
+        .sensoryFeedback(.selection, trigger: longPresses)
     }
 
     @ViewBuilder private func cell(for item: BaseItemDto) -> some View {
