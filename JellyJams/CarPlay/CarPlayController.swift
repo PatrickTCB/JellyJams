@@ -32,6 +32,10 @@ final class CarPlayController: NSObject {
     /// A pin refresh in flight, so a second trigger landing mid-request does
     /// not start another one.
     private var isRefreshingPins = false
+    /// The alert on screen and those waiting behind it; CarPlay shows one
+    /// modal template at a time.
+    private var presentedAlert: CPAlertTemplate?
+    private var pendingAlerts: [CPAlertTemplate] = []
 
     private override init() {
         super.init()
@@ -60,6 +64,8 @@ final class CarPlayController: NSObject {
             homeTemplate = nil
             pinnedObservations.forEach { $0.cancel() }
             pinnedObservations = []
+            presentedAlert = nil
+            pendingAlerts = []
         }
     }
 
@@ -249,29 +255,64 @@ final class CarPlayController: NSObject {
             actions: [
                 CPAlertAction(title: "Remove Pin", style: .destructive) { [weak self] _ in
                     self?.pinnedItems?.unpin(pin)
-                    self?.interfaceController?.dismissTemplate(animated: true, completion: nil)
+                    self?.dismissAlert()
                 },
                 CPAlertAction(title: "Keep Pin", style: .cancel) { [weak self] _ in
-                    self?.interfaceController?.dismissTemplate(animated: true, completion: nil)
+                    self?.dismissAlert()
                 },
             ]
         )
-        interfaceController.presentTemplate(alert, animated: true, completion: nil)
+        enqueue(alert)
     }
 
     /// A one-button alert, for a failure with nowhere else to surface in the
     /// car — the phone presents these through the root-hosted action alert.
     private func showAlert(_ message: String) {
-        guard let interfaceController else { return }
+        guard interfaceController != nil else { return }
         let alert = CPAlertTemplate(
             titleVariants: [message],
             actions: [
                 CPAlertAction(title: "OK", style: .cancel) { [weak self] _ in
-                    self?.interfaceController?.dismissTemplate(animated: true, completion: nil)
+                    self?.dismissAlert()
                 },
             ]
         )
-        interfaceController.presentTemplate(alert, animated: true, completion: nil)
+        enqueue(alert)
+    }
+
+    /// CarPlay allows only one modal template at a time and raises an
+    /// exception if another is presented on top, so alerts wait their turn.
+    /// An alert matching one already showing or waiting is dropped, so a
+    /// flapping connection doesn't stack up identical failures.
+    private func enqueue(_ alert: CPAlertTemplate) {
+        let isDuplicate = ([presentedAlert].compactMap { $0 } + pendingAlerts)
+            .contains { $0.titleVariants == alert.titleVariants }
+        guard !isDuplicate else { return }
+        pendingAlerts.append(alert)
+        presentNextAlert()
+    }
+
+    private func presentNextAlert() {
+        guard presentedAlert == nil, let interfaceController, !pendingAlerts.isEmpty else { return }
+        let alert = pendingAlerts.removeFirst()
+        presentedAlert = alert
+        interfaceController.presentTemplate(alert, animated: true) { [weak self] success, _ in
+            Task { @MainActor in
+                guard let self, !success, self.presentedAlert === alert else { return }
+                self.presentedAlert = nil
+                self.presentNextAlert()
+            }
+        }
+    }
+
+    private func dismissAlert() {
+        guard let interfaceController else { return }
+        interfaceController.dismissTemplate(animated: true) { [weak self] _, _ in
+            Task { @MainActor in
+                self?.presentedAlert = nil
+                self?.presentNextAlert()
+            }
+        }
     }
 
     // MARK: - Row builders
