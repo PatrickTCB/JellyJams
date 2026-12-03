@@ -183,18 +183,33 @@ struct LibraryRepository: Sendable {
         return result.items ?? []
     }
     
-    func mostPlayedItems(_ kind: LatestKind, limit: Int) async throws -> [BaseItemDto] {
+    /// The most played albums, most played first. Jellyfin only records plays
+    /// on tracks, so an album's own play data is always empty; instead the
+    /// top played tracks are fetched and their albums collected in order of
+    /// first appearance until `limit` albums are found or the tracks run out.
+    func mostPlayedAlbums(limit: Int, trackSampleSize: Int = 100) async throws -> [BaseItemDto] {
         let client = try requireClient()
         guard limit > 0 else { return [] }
-        let result = try await client.getItems(
-            includeItemTypes: [kind.itemType],
+        let tracks = try await client.getItems(
+            includeItemTypes: [.audio],
             recursive: true,
             sortBy: .playCount,
             sortOrder: .descending,
             filters: [ItemFilter.isPlayed],
-            limit: limit
-        )
-        return result.items ?? []
+            limit: trackSampleSize
+        ).items ?? []
+
+        var albumIds: [String] = []
+        var seen = Set<String>()
+        for track in tracks {
+            guard let albumId = track.albumID, !albumId.isEmpty, seen.insert(albumId).inserted else { continue }
+            albumIds.append(albumId)
+            if albumIds.count == limit { break }
+        }
+
+        let albums = try await items(withIds: albumIds)
+        let byId = Dictionary(albums.compactMap { album in album.id.map { ($0, album) } }, uniquingKeysWith: { first, _ in first })
+        return albumIds.compactMap { byId[$0] }
     }
 
     /// Resolves specific item ids, in whatever order the server answers.

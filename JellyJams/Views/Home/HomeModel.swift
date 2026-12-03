@@ -61,7 +61,7 @@ final class HomeModel {
 
     private func fetchLatest(using library: LibraryRepository) async throws -> Latest {
         async let recentAlbums = library.latestItems(.albums, limit: Self.latestLimit)
-        async let topAlbums = library.mostPlayedItems(.albums, limit: Self.latestLimit)
+        async let topAlbums = library.mostPlayedAlbums(limit: Self.latestLimit)
         return try await Latest(recentAlbums: recentAlbums, topAlbums: topAlbums)
     }
 }
