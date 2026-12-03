@@ -307,6 +307,13 @@ final class DownloadStore {
     @ObservationIgnored var transfersRunningElsewhere: Set<String> = []
     /// Finds those transfers, at launch; every fetch waits for it first.
     @ObservationIgnored var reconnection: Task<Void, Never>?
+    /// Set while the manifest is on disk but locked away by data protection —
+    /// a launch before the device's first unlock. Nothing is saved meanwhile,
+    /// so the empty library the store starts with can't overwrite the real
+    /// record, which is read once the device unlocks.
+    @ObservationIgnored var isManifestLoadDeferred = false
+    /// Waits for the unlock that lets a deferred manifest load.
+    @ObservationIgnored var deferredManifestLoad: Task<Void, Never>?
     /// Whether the batches a previous process persisted have been resumed
     /// this launch.
     @ObservationIgnored var hasResumedInterruptedBatches = false
@@ -427,6 +434,11 @@ final class DownloadStore {
         }
         transfersRunningElsewhere = []
         downloadSession.cancelTransfersStartedElsewhere { _ in true }
+        // The user asked for a wipe: the locked manifest is deleted with the
+        // rest rather than loaded later.
+        deferredManifestLoad?.cancel()
+        deferredManifestLoad = nil
+        isManifestLoadDeferred = false
         entries = [:]
         playlists = [:]
         artworkEntries = [:]
@@ -449,6 +461,7 @@ final class DownloadStore {
     func configure(client: JellyfinService?) {
         guard client !== self.client else { return }
         self.client = client
+        retryDeferredManifestLoad()
         // Signing in or out clears a stale error — except the manifest
         // warning, which is about the disk, not the session, and which the
         // wiring at launch would otherwise dismiss before any alert showed it.
@@ -474,6 +487,7 @@ final class DownloadStore {
     /// wipe — which are also rare enough that writing on the spot costs
     /// nothing worth deferring.
     func persist() {
+        guard !isManifestLoadDeferred else { return }
         manifestRevision += 1
         manifestWriter.write(currentManifest, revision: manifestRevision, to: manifestURL)
     }
@@ -496,6 +510,7 @@ final class DownloadStore {
             try? await Task.sleep(for: delay)
             guard let self else { return }
             isManifestWriteScheduled = false
+            guard !isManifestLoadDeferred else { return }
             manifestRevision += 1
             manifestWriter.writeSoon(currentManifest, revision: manifestRevision, to: manifestURL)
         }

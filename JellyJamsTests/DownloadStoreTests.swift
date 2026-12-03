@@ -1610,6 +1610,58 @@ final class DownloadStoreTests: XCTestCase {
         XCTAssertEqual(try? Data(contentsOf: quarantine), corrupt, "The set-aside record survives the fresh start")
     }
 
+    /// The bug this guards: the system pre-warmed the app before the device's
+    /// first unlock, the locked manifest could not be read, and it was
+    /// quarantined — every download gone from a device that did nothing
+    /// wrong. A read data protection refuses now waits for the unlock: the
+    /// record stays put, nothing empty is saved over it, and it loads after.
+    func testAManifestLockedByDataProtectionLoadsAfterUnlock() async throws {
+        #if os(iOS) || os(tvOS)
+        URLProtocolStub.handler = { request in
+            (try emptyResponse(for: request, statusCode: 200), Data("audio-a".utf8))
+        }
+        let directory = newTestDirectory()
+        let store = DownloadStore(directory: directory, session: try stubbedSession())
+        store.configure(client: TestFixtures.stubbedClient())
+        store.download(TestFixtures.item(id: "a"))
+        try await waitForBatch(store, id: "a")
+        try await Task.sleep(for: .milliseconds(100))
+
+        // A permission-refused read is what a locked file gives.
+        let manifestURL = directory.appending(path: "manifest.json")
+        let saved = try Data(contentsOf: manifestURL)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: manifestURL.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: manifestURL.path) }
+
+        let locked = DownloadStore(directory: directory, session: try stubbedSession())
+        XCTAssertTrue(locked.entries.isEmpty)
+        XCTAssertNil(locked.errorMessage, "A locked device is not a broken record")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appending(path: "manifest.corrupt.json").path))
+        locked.persist()
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: manifestURL.path)
+        XCTAssertEqual(try Data(contentsOf: manifestURL), saved, "Nothing was saved over the locked record")
+        locked.retryDeferredManifestLoad()
+        XCTAssertNotNil(locked.entries["a"], "The record loads once the device unlocks")
+        #else
+        throw XCTSkip("Data protection locks files only on iOS and tvOS")
+        #endif
+    }
+
+    /// macOS has no first-unlock lock, so a refused read there is a fault.
+    func testDataProtectionLockIsRecognisedOnlyWhereItExists() {
+        let refused = NSError(domain: NSCocoaErrorDomain, code: NSFileReadNoPermissionError, userInfo: [
+            NSUnderlyingErrorKey: NSError(domain: NSPOSIXErrorDomain, code: Int(EPERM)),
+        ])
+        let corrupt = NSError(domain: NSCocoaErrorDomain, code: NSFileReadCorruptFileError)
+        #if os(iOS) || os(tvOS)
+        XCTAssertTrue(DownloadStore.isLockedByDataProtection(refused))
+        #else
+        XCTAssertFalse(DownloadStore.isLockedByDataProtection(refused))
+        #endif
+        XCTAssertFalse(DownloadStore.isLockedByDataProtection(corrupt))
+    }
+
     /// "Delete All" mid-download: the batch is cancelled, whatever already
     /// landed is deleted with the rest, and no in-flight track resurrects an
     /// entry after the wipe.

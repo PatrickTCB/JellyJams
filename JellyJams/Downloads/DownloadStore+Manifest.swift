@@ -2,6 +2,9 @@ import Foundation
 import JellyfinAPI
 import OSLog
 import Synchronization
+#if os(iOS) || os(tvOS)
+import UIKit
+#endif
 
 private let downloadLog = Logger(
     subsystem: Bundle.main.bundleIdentifier ?? "net.aseriesoftubes.JellyJams",
@@ -175,18 +178,30 @@ extension DownloadStore {
         } catch let error as NSError where error.code == NSFileReadNoSuchFileError {
             // Nothing has ever been saved.
             return
+        } catch where Self.isLockedByDataProtection(error) {
+            // Launched before first unlock: the record is fine, just not
+            // readable yet. Quarantining it here would empty the library of a
+            // device that did nothing wrong.
+            deferManifestLoad()
+            return
         } catch {
             quarantineUnreadableManifest(error)
             return
         }
+        let wasDeferred = isManifestLoadDeferred
+        isManifestLoadDeferred = false
+        deferredManifestLoad?.cancel()
+        deferredManifestLoad = nil
         do {
             let manifest = try JSONDecoder().decode(Manifest.self, from: data)
-            entries = manifest.tracks
-            playlists = manifest.playlists
-            artworkEntries = manifest.artwork
-            pendingTransfers = manifest.pendingTransfers
-            activeBatchItems = manifest.activeBatches
-            var changed = false
+            // Merged rather than assigned: a load deferred until unlock may
+            // find songs adopted meanwhile, which are newer than the record.
+            entries = manifest.tracks.merging(entries) { _, live in live }
+            playlists = manifest.playlists.merging(playlists) { _, live in live }
+            artworkEntries = manifest.artwork.merging(artworkEntries) { _, live in live }
+            pendingTransfers = manifest.pendingTransfers.merging(pendingTransfers) { _, live in live }
+            activeBatchItems = manifest.activeBatches.merging(activeBatchItems) { _, live in live }
+            var changed = wasDeferred
             if manifest.loadedVersion < Self.manifestVersion {
                 // Albums saved before the manifest carried totals were downloaded
                 // whole, so without a backfilled total they would read as forever
@@ -241,6 +256,55 @@ extension DownloadStore {
         try? FileManager.default.removeItem(at: quarantine)
         try? FileManager.default.moveItem(at: manifestURL, to: quarantine)
         errorMessage = Self.manifestUnreadableMessage
+    }
+
+    /// Whether a manifest read failed only because data protection still has
+    /// the file locked — the state of a launch before the device's first
+    /// unlock, which the system can pre-warm the app into. The read fails
+    /// with a permission error; macOS has no such lock, so there a
+    /// permission error is a real fault.
+    nonisolated static func isLockedByDataProtection(_ error: Error) -> Bool {
+        #if os(iOS) || os(tvOS)
+        let error = error as NSError
+        if error.domain == NSCocoaErrorDomain, error.code == NSFileReadNoPermissionError {
+            return true
+        }
+        if error.domain == NSPOSIXErrorDomain, error.code == Int(EPERM) || error.code == Int(EACCES) {
+            return true
+        }
+        if let underlying = error.userInfo[NSUnderlyingErrorKey] as? Error {
+            return isLockedByDataProtection(underlying)
+        }
+        return false
+        #else
+        return false
+        #endif
+    }
+
+    /// Starts empty and saves nothing until the manifest can be read, then
+    /// reads it. Retried when protected data becomes available, and at the
+    /// next sign-in wiring in case that notification was missed.
+    private func deferManifestLoad() {
+        downloadLog.notice("Download manifest is locked by data protection; loading after unlock")
+        isManifestLoadDeferred = true
+        #if os(iOS) || os(tvOS)
+        guard deferredManifestLoad == nil else { return }
+        deferredManifestLoad = Task { [weak self] in
+            for await _ in NotificationCenter.default.notifications(
+                named: UIApplication.protectedDataDidBecomeAvailableNotification
+            ) {
+                guard let self, !Task.isCancelled else { return }
+                self.retryDeferredManifestLoad()
+                if !self.isManifestLoadDeferred { return }
+            }
+        }
+        #endif
+    }
+
+    /// Reads a manifest that was locked at launch, if it still waits.
+    func retryDeferredManifestLoad() {
+        guard isManifestLoadDeferred else { return }
+        loadManifest()
     }
 
     /// Gives downloaded albums the total a pre-total manifest never carried:
