@@ -28,16 +28,21 @@ enum SiriAudioSearch {
             let titlePart = trimmed[..<separator.lowerBound].trimmingCharacters(in: .whitespaces)
             let artistPart = trimmed[separator.upperBound...].trimmingCharacters(in: .whitespaces)
 
-            if let targeted = try await targetedSearch(title: titlePart, artist: artistPart, client: client),
-               !targeted.isEmpty {
+            let targeted = try await targetedSearch(title: titlePart, artist: artistPart, client: client) ?? []
+            // A matching artist alone doesn't confirm the split: "by" may be
+            // part of the title itself. Only trust it when a song or album
+            // matched too.
+            if targeted.contains(where: { $0.kind == .song || $0.kind == .album }) {
                 return targeted
             }
             // Nothing matched the title-and-artist reading; fall through to a
-            // plain search, first with the whole phrase, then title-only if
-            // even that found nothing.
+            // plain search, first with the whole phrase, then title-only, and
+            // finally the matching artists if nothing else turned up.
             let general = try await generalSearch(term: trimmed, client: client)
             if !general.isEmpty { return general }
-            return try await generalSearch(term: titlePart, client: client)
+            let titleOnly = try await generalSearch(term: titlePart, client: client)
+            if !titleOnly.isEmpty { return titleOnly }
+            return targeted
         }
 
         return try await generalSearch(term: trimmed, client: client)
