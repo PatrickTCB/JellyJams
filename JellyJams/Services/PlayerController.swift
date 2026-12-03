@@ -633,9 +633,9 @@ final class PlayerController {
         ).items ?? []
     }
 
-    /// How many songs a server-side shuffle asks for — the same bound the
-    /// CarPlay "shuffle" rows use.
-    private static let fallbackQueueLimit = 1000
+    /// How many songs a server-side shuffle asks for — the same sample size
+    /// the Jellyfin web client's shuffle uses.
+    private static let fallbackQueueLimit = 300
 
     func resume() {
         guard currentItem != nil else { return }

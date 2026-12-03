@@ -77,7 +77,7 @@ final class CarPlayController: NSObject {
         let favourites = CPListTemplate(title: "Favourites", sections: [
             CPListSection(items: [
                 shuffleItem("Shuffle Favourite Songs") { [weak self] in
-                    self?.shuffleOnline(LibraryQuery(list: .favouriteSongs))
+                    self?.shuffleOnline(.favouriteSongs)
                 },
             ]),
             CPListSection(items: [
@@ -114,8 +114,8 @@ final class CarPlayController: NSObject {
 
         let library = CPListTemplate(title: "Library", sections: [
             CPListSection(items: [
-                shuffleItem("Shuffle All Songs") { [weak self] in
-                    self?.shuffleOnline(LibraryQuery(list: .songs))
+                shuffleItem("Shuffle Songs") { [weak self] in
+                    self?.shuffleOnline(.songs)
                 },
             ]),
             CPListSection(items: [
@@ -464,10 +464,17 @@ final class CarPlayController: NSObject {
         }
     }
 
-    private func shuffleOnline(_ query: LibraryQuery) {
+    /// How many songs an online shuffle row plays — the same sample size the
+    /// Jellyfin web client's shuffle uses.
+    private static let shuffleLimit = 300
+
+    /// Plays a random sample of the list. The server picks the sample
+    /// (`sortBy: .random`), so a huge library is never paged through, and
+    /// playback starts with shuffle on because the row says "Shuffle".
+    private func shuffleOnline(_ list: LibraryList) {
         guard let player else { return }
         Task {
-            let songs = await fetchOnline(query, limit: 1000)
+            let songs = await fetchOnline(LibraryQuery(list: list, sortBy: .random), limit: Self.shuffleLimit)
             guard !songs.isEmpty else { return }
             player.play(songs, shuffled: true)
             pushNowPlaying()
