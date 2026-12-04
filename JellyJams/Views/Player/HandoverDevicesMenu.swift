@@ -105,7 +105,7 @@ struct HandoverDevicesPicker: View {
 
     private var devices: some View {
         List {
-            Section("Speakers") {
+            Section("Devices") {
                 // This device's own session: lit from its local player,
                 // which an active monitor has ditched.
                 deviceRow(
