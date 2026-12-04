@@ -123,7 +123,7 @@ final class RemotePlaybackMonitor: PlaybackSurface {
                 path: "/session",
                 token: token
             )
-            guard response.status == 200 else { throw HandoverError.httpStatus(response.status) }
+            guard response.status == 200 else { throw HandoverError.refused(response) }
             let snapshot = try JSONDecoder().decode(HandoverSnapshot.self, from: response.body)
             consecutiveFailures = 0
             apply(snapshot)
@@ -224,7 +224,7 @@ final class RemotePlaybackMonitor: PlaybackSurface {
                 token: token,
                 timeout: 8
             )
-            guard response.status == 200 else { throw HandoverError.httpStatus(response.status) }
+            guard response.status == 200 else { throw HandoverError.refused(response) }
             return try JSONDecoder().decode(HandoverSnapshot.self, from: response.body)
         } catch {
             if !error.isCancellation {
@@ -294,7 +294,7 @@ final class RemotePlaybackMonitor: PlaybackSurface {
                     token: token,
                     body: body
                 )
-                guard response.status == 204 else { throw HandoverError.httpStatus(response.status) }
+                guard response.status == 204 else { throw HandoverError.refused(response) }
                 await pollOnce()
             } catch {
                 if !error.isCancellation {

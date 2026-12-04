@@ -18,7 +18,9 @@ enum HandoverIdentity {
     static let serviceType = "_jellyjams._tcp"
     /// The wire protocol version, carried in TXT and every snapshot so a
     /// newer client can stand down from an older one it cannot talk to.
-    static let protocolVersion = 1
+    /// Version 2 sealed the Authorization credential (``HandoverAuthKey``)
+    /// and added the Infinite Queue switch to the snapshot.
+    static let protocolVersion = 2
 
     /// The account+server scope two devices must share to see each other.
     /// The server URL arrives normalized (``SessionStore/normalizeServerURL``

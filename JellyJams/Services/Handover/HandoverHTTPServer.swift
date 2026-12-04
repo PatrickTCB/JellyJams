@@ -12,6 +12,14 @@ enum HandoverError: LocalizedError, Sendable, Equatable {
     case timedOut
     case malformedResponse
     case httpStatus(Int)
+    /// The peer could not read this build's credential (or this build could
+    /// not read its answer) because the handover keys skew — two devices,
+    /// two different builds of the app.
+    case versionMismatch
+    /// This build carries no handover key: it cannot seal what it is asked
+    /// to send. Reached only on a source build made without the release
+    /// secret, where the feature was never meant to be talking at all.
+    case credentialUnavailable
 
     var errorDescription: String? {
         switch self {
@@ -23,6 +31,22 @@ enum HandoverError: LocalizedError, Sendable, Equatable {
             return "The other device sent an unreadable answer."
         case .httpStatus(let status):
             return "The other device refused the request (\(status))."
+        case .versionMismatch:
+            return "The other device is running a different build of Jelly Jams. Update both."
+        case .credentialUnavailable:
+            return "This build of Jelly Jams has no handover key configured."
+        }
+    }
+
+    /// The error a refused request answers with: an auth complaint travels
+    /// in the `X-Handover-Error` header and reads as a version mismatch;
+    /// anything else keeps its status.
+    static func refused(_ response: HandoverHTTPClient.Response) -> HandoverError {
+        switch response.headers["x-handover-error"] {
+        case "key-version", "undecipherable":
+            return .versionMismatch
+        default:
+            return .httpStatus(response.status)
         }
     }
 }
@@ -68,6 +92,9 @@ final class HandoverHTTPServer: @unchecked Sendable {
     struct Response: Sendable {
         let status: Int
         let body: Data
+        /// Extra response headers, name as written (the client matches them
+        /// case-insensitively).
+        var headers: [String: String] = [:]
 
         static func json(_ data: Data, status: Int = 200) -> Response {
             Response(status: status, body: data)
@@ -75,6 +102,11 @@ final class HandoverHTTPServer: @unchecked Sendable {
 
         static let badRequest = Response(status: 400, body: Data())
         static let unauthorized = Response(status: 401, body: Data())
+        /// A refusal that names its reason, so the asking device can tell a
+        /// credential it could not read from a token the server rejected.
+        static func unauthorized(reason: HandoverCredentialFailure) -> Response {
+            Response(status: 401, body: Data(), headers: ["X-Handover-Error": reason.wireReason])
+        }
         static let notFound = Response(status: 404, body: Data())
         static let serviceUnavailable = Response(status: 503, body: Data())
     }
@@ -249,6 +281,9 @@ final class HandoverHTTPServer: @unchecked Sendable {
         default: reason = "Status"
         }
         var head = "HTTP/1.1 \(response.status) \(reason)\r\n"
+        for (name, value) in response.headers {
+            head += "\(name): \(value)\r\n"
+        }
         head += "Content-Type: application/json\r\n"
         head += "Content-Length: \(response.body.count)\r\n"
         head += "Connection: close\r\n\r\n"
@@ -305,15 +340,30 @@ final class HandoverHTTPServer: @unchecked Sendable {
         )
     }
 
-    /// The `Token="…"` parameter of a `MediaBrowser` Authorization header —
-    /// the same scheme Jellyfin itself uses.
-    static func bearerToken(fromAuthorization header: String?) -> String? {
-        guard let header, header.hasPrefix("MediaBrowser") else { return nil }
-        guard let range = header.range(of: "Token=\"") else { return nil }
+    /// The `Enc` and `KV` parameters of a `MediaBrowser` Authorization
+    /// header: the sealed credential a Jelly Jams client presents, and the
+    /// key generation it claims. Base64url carries no quote or comma, so
+    /// the parameters parse with the same plain scan Jellyfin's scheme
+    /// invites — and a plaintext `Token=` header (any other speaker) parses
+    /// as no credential at all.
+    struct PresentedCredential: Equatable, Sendable {
+        let packed: String
+        let keyVersion: Int
+    }
+
+    static func credential(fromAuthorization header: String?) -> PresentedCredential? {
+        guard let header, header.hasPrefix("MediaBrowser"),
+              let packed = parameter("Enc", in: header), !packed.isEmpty,
+              let claimed = parameter("KV", in: header), let keyVersion = Int(claimed)
+        else { return nil }
+        return PresentedCredential(packed: packed, keyVersion: keyVersion)
+    }
+
+    private static func parameter(_ name: String, in header: String) -> String? {
+        guard let range = header.range(of: "\(name)=\"") else { return nil }
         let rest = header[range.upperBound...]
         guard let end = rest.firstIndex(of: "\"") else { return nil }
-        let token = String(rest[..<end])
-        return token.isEmpty ? nil : token
+        return String(rest[..<end])
     }
 }
 
@@ -325,6 +375,8 @@ enum HandoverHTTPClient {
     struct Response: Sendable {
         let status: Int
         let body: Data
+        /// Response headers, names lowercased.
+        var headers: [String: String] = [:]
     }
 
     /// One request's receive state, confined to the call's queue.
@@ -359,6 +411,12 @@ enum HandoverHTTPClient {
         body: Data?,
         timeout: TimeInterval
     ) async throws -> Response {
+        // The one choke point where a token becomes a credential: every
+        // caller hands over its plain token and never sees it again. A
+        // build without the release key has no handover to speak of.
+        guard let key = HandoverKeys.configured, let sealed = key.pack(token: token) else {
+            throw HandoverError.credentialUnavailable
+        }
         let connection = NWConnection(to: endpoint, using: .tcp)
         let queue = DispatchQueue(label: "net.aseriesoftubes.JellyJams.handover.client")
         let state = ReceiveState()
@@ -375,7 +433,7 @@ enum HandoverHTTPClient {
                 case .ready:
                     var head = "\(method) \(path) HTTP/1.1\r\n"
                     head += "Host: handover.local\r\n"
-                    head += "Authorization: MediaBrowser Token=\"\(token)\"\r\n"
+                    head += "Authorization: MediaBrowser Enc=\"\(sealed)\", KV=\"\(key.version)\"\r\n"
                     head += "Connection: close\r\n"
                     if let body {
                         head += "Content-Type: application/json\r\n"
@@ -426,13 +484,14 @@ enum HandoverHTTPClient {
         let lines = headerText.components(separatedBy: "\r\n")
         let statusLine = lines[0].split(separator: " ")
         guard statusLine.count >= 2, let status = Int(statusLine[1]) else { return nil }
+        var headers: [String: String] = [:]
         var contentLength: Int?
         for line in lines.dropFirst() {
             guard let colon = line.firstIndex(of: ":") else { continue }
             let name = line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
-            if name == "content-length" {
-                contentLength = Int(line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces))
-            }
+            let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+            headers[name] = value
+            if name == "content-length" { contentLength = Int(value) }
         }
         let bodyStart = terminator.upperBound
         let body: Data
@@ -442,6 +501,6 @@ enum HandoverHTTPClient {
         } else {
             body = buffer[bodyStart...]
         }
-        return Response(status: status, body: Data(body))
+        return Response(status: status, body: Data(body), headers: headers)
     }
 }

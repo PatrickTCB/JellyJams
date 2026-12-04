@@ -312,7 +312,9 @@ final class HandoverService {
     // MARK: - Advertising
 
     private func reconcileAdvertising() {
-        let shouldAdvertise = client != nil && player?.currentItem != nil
+        // Without the release key there is nothing this build could seal,
+        // so it advertises nothing: a source build simply has no handover.
+        let shouldAdvertise = client != nil && HandoverKeys.configured != nil && player?.currentItem != nil
         guard shouldAdvertise else {
             server?.stop()
             server = nil
@@ -363,7 +365,9 @@ final class HandoverService {
     // MARK: - Browsing
 
     private func reconcileBrowsing() {
-        let shouldBrowse = isActivated && isForeground && client != nil
+        // The same stand-down as advertising, at the other radio: no key,
+        // no browsing, so unkeyed builds never even list each other.
+        let shouldBrowse = isActivated && isForeground && client != nil && HandoverKeys.configured != nil
         if shouldBrowse {
             guard browser == nil else { return }
             let browser = NWBrowser(
@@ -456,8 +460,20 @@ final class HandoverService {
 
     private func handle(_ request: HandoverHTTPServer.Request) async -> HandoverHTTPServer.Response {
         guard let userId, let authenticator else { return .serviceUnavailable }
-        guard let token = HandoverHTTPServer.bearerToken(fromAuthorization: request.headers["authorization"]) else {
+        guard let key = HandoverKeys.configured else { return .serviceUnavailable }
+        guard let presented = HandoverHTTPServer.credential(fromAuthorization: request.headers["authorization"]) else {
             return .unauthorized
+        }
+        // Unseal first, verify second: a credential this build cannot read
+        // is a build-skew story, answered with the reason the asking device
+        // can name. The token behind it still answers /Users/Me exactly as
+        // before — sealing never loosened the identity check.
+        let token: String
+        switch key.unpack(presented.packed, claiming: presented.keyVersion) {
+        case .failure(let reason):
+            return .unauthorized(reason: reason)
+        case .success(let opened):
+            token = opened
         }
         do {
             guard let verified = try await authenticator.userId(forToken: token), verified == userId else {
