@@ -33,9 +33,10 @@ final class LyricsIdleTimerTests: XCTestCase {
         )
         let presentation = Presentation()
         let player = PlayerController()
+        let router = PlaybackRouter(player: player)
         let window = UIWindow(windowScene: scene)
         window.rootViewController = UIHostingController(
-            rootView: LyricsHost(presentation: presentation, player: player)
+            rootView: LyricsHost(presentation: presentation, player: player, router: router)
         )
         window.makeKeyAndVisible()
         self.window = window
@@ -71,6 +72,7 @@ private final class Presentation {
 private struct LyricsHost: View {
     let presentation: Presentation
     let player: PlayerController
+    let router: PlaybackRouter
 
     var body: some View {
         Color.clear
@@ -78,7 +80,7 @@ private struct LyricsHost: View {
                 LyricsView()
                     .environment(SessionStore())
                     .environment(player)
-                    .environment(player.clock)
+                    .environment(router)
             }
     }
 }

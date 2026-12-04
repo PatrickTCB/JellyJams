@@ -362,4 +362,19 @@ final class PreferencesStoreTests: XCTestCase {
 
         XCTAssertTrue(store.audioNormalizationEnabled)
     }
+
+    func testHandoverDeviceNameDefaultsEmptyAndPersists() {
+        XCTAssertEqual(PreferencesStore(defaults: defaults).handoverDeviceName, "")
+        PreferencesStore(defaults: defaults).handoverDeviceName = "14"
+        XCTAssertEqual(PreferencesStore(defaults: defaults).handoverDeviceName, "14")
+    }
+
+    func testForgettingEverythingClearsTheHandoverName() {
+        let store = PreferencesStore(defaults: defaults)
+        store.handoverDeviceName = "studio"
+
+        store.forgetEverything()
+
+        XCTAssertEqual(store.handoverDeviceName, "")
+    }
 }

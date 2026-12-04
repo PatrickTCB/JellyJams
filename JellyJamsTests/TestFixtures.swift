@@ -1,5 +1,6 @@
 import Foundation
 import JellyfinAPI
+import Network
 @testable import JellyJams
 
 enum TestFixtures {
@@ -81,4 +82,62 @@ enum TestFixtures {
         deviceId: "device-id",
         deviceOS: "macOS"
     )
+
+    /// A discovered device as a browse hands one over. The endpoint is a
+    /// closed local port, so a monitor's polls fail at once and harmlessly —
+    /// the follow rules run their reconciliation without needing a LAN.
+    static func handoverDevice(
+        id: String = "source-1",
+        name: String = "Test iPhone",
+        lastActive: Date = Date()
+    ) -> HandoverDevice {
+        HandoverDevice(
+            id: id,
+            name: name,
+            deviceClass: "iphone",
+            endpoint: .hostPort(host: "127.0.0.1", port: 9),
+            lastActive: lastActive
+        )
+    }
+
+    /// A handover snapshot as another device would publish it: one entry per
+    /// id, entry identities stable unless the caller names them.
+    static func handoverSnapshot(
+        queueIDs: [String] = ["a", "b"],
+        entryIDs: [UUID]? = nil,
+        currentIndex: Int? = 0,
+        currentTime: Double = 10,
+        positionAsOf: Double = Date().timeIntervalSince1970,
+        isPlaying: Bool = true,
+        duration: Double = 200,
+        infiniteQueueEnabled: Bool? = nil
+    ) -> HandoverSnapshot {
+        let ids = entryIDs ?? queueIDs.map { _ in UUID() }
+        return HandoverSnapshot(
+            deviceName: "Test iPhone",
+            deviceClass: "iphone",
+            seq: 1,
+            queue: zip(ids, queueIDs).map { entryId, itemId in
+                HandoverQueueEntry(
+                    entryId: entryId,
+                    itemId: itemId,
+                    mediaSourceID: nil,
+                    playlistItemID: nil,
+                    runtimeSeconds: duration
+                )
+            },
+            currentIndex: currentIndex,
+            currentTime: currentTime,
+            positionAsOf: positionAsOf,
+            isPlaying: isPlaying,
+            duration: duration,
+            isShuffled: false,
+            repeatMode: .repeatNone,
+            infiniteQueueEnabled: infiniteQueueEnabled,
+            playSessionId: "play-session",
+            source: nil,
+            currentTitle: queueIDs.first,
+            currentArtist: "Test Artist"
+        )
+    }
 }

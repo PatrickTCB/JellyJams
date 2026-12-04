@@ -227,3 +227,19 @@ func emptyResponse(for request: URLRequest, statusCode: Int) throws -> HTTPURLRe
         )
     )
 }
+
+/// Polls a main-actor condition until it holds or the timeout passes — for
+/// state that lands asynchronously (a monitor's first poll, a listener
+/// becoming ready). Answers whether the condition held at the end.
+@MainActor
+func awaitEventually(
+    timeout: TimeInterval = 5,
+    _ condition: @MainActor () async -> Bool
+) async -> Bool {
+    let deadline = Date().addingTimeInterval(timeout)
+    while Date() < deadline {
+        if await condition() { return true }
+        try? await Task.sleep(for: .milliseconds(20))
+    }
+    return await condition()
+}
