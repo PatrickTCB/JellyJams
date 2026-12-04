@@ -10,18 +10,19 @@ extension View {
     }
 }
 
-/// Installs the accessory unconditionally and toggles it with `isEnabled` so
-/// the tab bar reserves no space while nothing is playing.
+/// Installs the mini player as a permanent tab bar accessory. It used to be
+/// gated on something playing; with handover, the bar is the standing entry
+/// to the player — and through it to other devices' sessions — whatever the
+/// local player's state.
 ///
-/// The `isEnabled:` overload matters: applying `tabViewBottomAccessory` inside
-/// an `if` instead re-creates the tab view when playback starts, which throws
-/// away every tab's `@State` — including its navigation stack.
+/// The accessory is still applied to the whole tab view rather than hosted
+/// inside a tab: an `if` around the modifier re-creates the tab view when it
+/// flips, which throws away every tab's `@State` — including its navigation
+/// stack. A condition-free application sidesteps that entirely.
 private struct NowPlayingTabAccessoryModifier: ViewModifier {
-    @Environment(PlayerController.self) private var player
-
     func body(content: Content) -> some View {
         content
-            .tabViewBottomAccessory(isEnabled: player.currentItem != nil) {
+            .tabViewBottomAccessory {
                 NowPlayingTabAccessory()
             }
             .tabBarMinimizeBehavior(.onScrollDown)
@@ -31,13 +32,10 @@ private struct NowPlayingTabAccessoryModifier: ViewModifier {
 /// The mini player as an iOS 26 tab bar accessory, condensed when the tab bar
 /// minimises on scroll.
 struct NowPlayingTabAccessory: View {
-    @Environment(PlayerController.self) private var player
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
 
     var body: some View {
-        if player.currentItem != nil {
-            NowPlayingBar(presentation: placement == .inline ? .accessoryInline : .accessory)
-        }
+        NowPlayingBar(presentation: placement == .inline ? .accessoryInline : .accessory)
     }
 }
 #endif
