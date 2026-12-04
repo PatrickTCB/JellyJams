@@ -15,8 +15,11 @@ struct QueueEntry: Identifiable, Sendable {
     let id: UUID
     let item: BaseItemDto
 
-    init(item: BaseItemDto) {
-        id = UUID()
+    /// - Parameter id: an existing entry identity to keep — a queue adopted
+    ///   from another device keeps that device's entry ids, so control
+    ///   commands naming an entry mean the same thing on both sides.
+    init(id: UUID = UUID(), item: BaseItemDto) {
+        self.id = id
         self.item = item
     }
 }
@@ -43,6 +46,30 @@ private struct PlaybackState: Codable, Sendable {
     let repeatMode: RepeatMode
     let playSessionId: String
     let source: PersistedSource?
+}
+
+extension PlaybackState {
+    /// A handover snapshot in the persisted shape the rehydrator reads —
+    /// a takeover reuses the whole restore path.
+    init(_ snapshot: HandoverSnapshot) {
+        self.init(
+            queue: snapshot.queue.map {
+                PersistedQueueEntry(
+                    id: $0.entryId,
+                    itemId: $0.itemId,
+                    mediaSourceID: $0.mediaSourceID,
+                    playlistItemID: $0.playlistItemID,
+                    runtimeSeconds: $0.runtimeSeconds
+                )
+            },
+            currentIndex: snapshot.currentIndex,
+            currentTime: snapshot.currentTime,
+            isShuffled: snapshot.isShuffled,
+            repeatMode: snapshot.repeatMode,
+            playSessionId: snapshot.playSessionId,
+            source: snapshot.source.map { PersistedSource(id: $0.id, type: $0.type, name: $0.name) }
+        )
+    }
 }
 
 /// The ticking transport position: playback time and total length.
@@ -387,7 +414,15 @@ final class PlayerController {
         #endif
     }
 
-    private func rehydrateQueue(from state: PlaybackState, client: JellyfinService) async {
+    /// Rebuilds a queue from saved identifiers and resumes it. Two callers:
+    /// launch restore (the persisted state, which must never replace a queue
+    /// the user already started) and handover takeover (`replacing: true`,
+    /// where adopting the other device's listen is the whole point).
+    private func rehydrateQueue(
+        from state: PlaybackState,
+        client: JellyfinService,
+        replacing: Bool = false
+    ) async {
         let savedIDs = state.queue.map(\.itemId)
         var seen = Set<String>()
         let uniqueIDs = savedIDs.filter { !$0.isEmpty && seen.insert($0).inserted }
@@ -409,19 +444,30 @@ final class PlayerController {
 
         let restored = Self.restoredQueue(savedIDs, currentIndex: state.currentIndex, resolving: itemsByID)
         guard !restored.items.isEmpty else {
-            UserDefaults.standard.removeObject(forKey: playbackStateKey)
+            if !replacing { UserDefaults.standard.removeObject(forKey: playbackStateKey) }
             return
         }
         // A queue that appeared while the saved state was being fetched belongs
         // to something newer — playback the user started before the fetch
         // completed, or playback an App Intent began in the background. The
-        // stale saved queue must not replace it.
-        guard queue.isEmpty else {
-            UserDefaults.standard.removeObject(forKey: playbackStateKey)
-            return
+        // stale saved queue must not replace it. A takeover, by contrast, is
+        // a deliberate replacement of whatever is queued.
+        if !replacing {
+            guard queue.isEmpty else {
+                UserDefaults.standard.removeObject(forKey: playbackStateKey)
+                return
+            }
         }
 
-        let entries = restored.items.map(QueueEntry.init)
+        // The restored items follow the saved order with unresolved entries
+        // dropped, so they zip one-to-one against the saved entries that
+        // resolved — keeping each entry's identity. A takeover depends on
+        // it: the source device's entry ids are what its control commands
+        // name.
+        let resolvedSaved = state.queue.filter { itemsByID[$0.itemId] != nil }
+        let entries = zip(restored.items, resolvedSaved).map { item, saved in
+            QueueEntry(id: saved.id, item: item)
+        }
         // A restored queue is a fresh queue: any extension in flight when
         // the app went away belongs to a listen that no longer exists.
         queueGeneration = UUID()
@@ -445,7 +491,7 @@ final class PlayerController {
             }
         }
 
-        UserDefaults.standard.removeObject(forKey: playbackStateKey)
+        if !replacing { UserDefaults.standard.removeObject(forKey: playbackStateKey) }
     }
 
     /// What a saved queue restores to: the saved tracks the lookup could
@@ -476,6 +522,83 @@ final class PlayerController {
             restoredIndex = items.count - 1
         }
         return (items, restoredIndex, resumesSavedTrack)
+    }
+
+    // MARK: - Handover
+
+    /// This listen as a wire snapshot another device can monitor or adopt.
+    /// Only identifiers travel; the receiver resolves items against its own
+    /// signed-in server. `precise` reads the playhead straight from the
+    /// `AVPlayer` — the position a takeover resumes from — rather than the
+    /// half-second ticking clock a monitor extrapolates between polls.
+    func handoverSnapshot(precise: Bool = false) -> HandoverSnapshot? {
+        guard currentItem != nil else { return nil }
+        let position = precise ? preciseCurrentTime() : clock.currentTime
+        return HandoverSnapshot(
+            deviceName: HandoverIdentity.deviceName,
+            deviceClass: HandoverIdentity.deviceClass,
+            queue: queue.map { entry in
+                HandoverQueueEntry(
+                    entryId: entry.id,
+                    itemId: entry.item.id ?? "",
+                    mediaSourceID: entry.item.mediaSourceID,
+                    playlistItemID: entry.item.playlistItemID,
+                    runtimeSeconds: entry.item.runtimeSeconds
+                )
+            },
+            currentIndex: currentIndex,
+            currentTime: position,
+            positionAsOf: Date().timeIntervalSince1970,
+            isPlaying: isPlaying,
+            duration: clock.duration,
+            isShuffled: isShuffled,
+            repeatMode: repeatMode,
+            infiniteQueueEnabled: infiniteQueueEnabled,
+            playSessionId: playSessionId,
+            source: playbackSource.flatMap { item in
+                guard let id = item.id, let type = item.itemType else { return nil }
+                return HandoverSource(id: id, type: type.rawValue, name: item.name)
+            },
+            currentTitle: currentItem?.displayName,
+            currentArtist: currentItem?.subtitleArtist
+        )
+    }
+
+    private func preciseCurrentTime() -> Double {
+        let seconds = CMTimeGetSeconds(player.currentTime())
+        return seconds.isFinite ? seconds : clock.currentTime
+    }
+
+    /// Hands this listen to another device: answers the exact position,
+    /// pauses, and reports the stop so the server's resume point is the
+    /// handover point. The queue stays — the source is merely paused, and
+    /// remains a local session of its own.
+    func handoverTakeoverSnapshot() -> HandoverSnapshot? {
+        guard let snapshot = handoverSnapshot(precise: true) else { return nil }
+        clock.currentTime = snapshot.currentTime
+        pause()
+        reportStopped()
+        return snapshot
+    }
+
+    /// Adopts a listen handed over from another device, replacing whatever
+    /// is queued — the same replacement semantics as playing another album.
+    /// Plays when the source was playing; stays paused at the handover
+    /// position when it was not. Async so the caller can hold off its own
+    /// session bookkeeping until the adopted queue has actually landed.
+    func takeOver(_ snapshot: HandoverSnapshot) async {
+        guard let client else { return }
+        let state = PlaybackState(snapshot)
+        await rehydrateQueue(from: state, client: client, replacing: true)
+        if snapshot.isPlaying { resume() }
+    }
+
+    /// Ditches the local listen for a remote one being monitored: a stop
+    /// report at the current position, an empty queue, and no persisted
+    /// resume point to resurrect it on the next launch.
+    func abandonForMonitoring() {
+        clearQueue()
+        UserDefaults.standard.removeObject(forKey: playbackStateKey)
     }
 
     /// Tears down the observers that keep the `AVPlayer` (and this controller)
@@ -511,7 +634,7 @@ final class PlayerController {
         // old one.
         queueGeneration = UUID()
         playbackSource = source
-        let entries = audioItems.map(QueueEntry.init)
+        let entries = audioItems.map { QueueEntry(item: $0) }
         originalQueue = nil
         if shuffled {
             var shuffledEntries = entries
@@ -541,7 +664,7 @@ final class PlayerController {
             play(audioItems)
             return
         }
-        let entries = audioItems.map(QueueEntry.init)
+        let entries = audioItems.map { QueueEntry(item: $0) }
         let currentEntryID = queue[index].id
         queue.insert(contentsOf: entries, at: index + 1)
         if isShuffled {
@@ -561,7 +684,7 @@ final class PlayerController {
         if queue.isEmpty {
             play(audioItems)
         } else {
-            let entries = audioItems.map(QueueEntry.init)
+            let entries = audioItems.map { QueueEntry(item: $0) }
             queue.append(contentsOf: entries)
             if isShuffled {
                 originalQueue?.append(contentsOf: entries)
@@ -824,6 +947,24 @@ final class PlayerController {
     }
 
     // MARK: - Infinite Queue
+
+    /// Whether the listener's Infinite Queue is on, as the playback surface
+    /// publishes it: nil while no backend is registered — the same standing
+    /// down ``PreferencesStore/isBackendConfigured`` means for the player's
+    /// button locally, and what a monitoring device reads for a source with
+    /// nothing to switch.
+    var infiniteQueueEnabled: Bool? {
+        guard let preferences, preferences.isBackendConfigured else { return nil }
+        return preferences.infiniteQueueEnabled
+    }
+
+    /// The surface's switch: flips this device's own preference, and the
+    /// observation wired in ``configure(preferences:)`` tops the queue up on
+    /// its heels while a listen is on.
+    func toggleInfiniteQueue() {
+        guard let preferences, preferences.isBackendConfigured else { return }
+        preferences.infiniteQueueEnabled.toggle()
+    }
 
     /// How many tracks may still be coming before Infinite Queue tops the
     /// queue up. Small enough that the fetch has room to land before the
