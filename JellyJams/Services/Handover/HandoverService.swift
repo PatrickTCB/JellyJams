@@ -74,6 +74,15 @@ final class HandoverService {
         scheduleBrowseStart()
     }
 
+    /// Starts browsing right away, skipping the settle delay. For a direct
+    /// user action — opening the handover menu — where the UI is already up
+    /// and in the foreground, so the local-network prompt can safely land.
+    func browseNow() {
+        browseStartTask?.cancel()
+        isActivated = true
+        isForeground = true
+    }
+
     @ObservationIgnored private var browseStartTask: Task<Void, Never>?
 
     private func scheduleBrowseStart() {
