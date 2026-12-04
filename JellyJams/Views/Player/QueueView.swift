@@ -11,9 +11,14 @@ import SwiftUI
 /// or the "Remove" toolbar button takes out the selection.
 struct QueueView: View {
     @Environment(SessionStore.self) private var session
-    @Environment(PlayerController.self) private var player
+    @Environment(PlaybackRouter.self) private var playbackRouter
     @Environment(DownloadStore.self) private var downloads
     @Environment(\.dismiss) private var dismiss
+
+    /// The queue being shown: this device's own, or the monitored session's.
+    /// A remote queue is editable through `POST /control` — jump, remove and
+    /// clear all command the source; only drag-to-reorder stays local.
+    private var surface: any PlaybackSurface { playbackRouter.surface }
 
     /// A press event for the Clear button's haptic. The queue's emptiness is
     /// not the action: it also changes on loads, adds and removals, and Clear
@@ -33,7 +38,7 @@ struct QueueView: View {
             ScrollViewReader { proxy in
                 queueList
                     .onAppear { scrollToCurrentItem(using: proxy) }
-                    .onChange(of: player.currentIndex) { scrollToCurrentItem(using: proxy) }
+                    .onChange(of: surface.currentIndex) { scrollToCurrentItem(using: proxy) }
             }
             .navigationTitle("Queue")
             #if os(iOS)
@@ -45,19 +50,19 @@ struct QueueView: View {
                 }
                 ToolbarItem(placement: .destructiveAction) {
                     Button(role: .destructive) {
-                        player.clearUpcoming()
+                        surface.clearUpcoming()
                         clearPresses += 1
-                        if player.queue.isEmpty { dismiss() }
+                        if surface.queue.isEmpty { dismiss() }
                     } label: {
                         Label("Clear", systemImage: "trash")
                     }
-                    .disabled(player.queue.isEmpty)
+                    .disabled(surface.queue.isEmpty)
                 }
                 #if os(macOS)
                 if !selectedQueueOffsets.isEmpty {
                     ToolbarItem {
                         Button(role: .destructive) {
-                            player.removeFromQueue(atOffsets: selectedQueueOffsets)
+                            surface.removeFromQueue(atOffsets: selectedQueueOffsets)
                             selection = []
                             removePresses += 1
                         } label: {
@@ -68,7 +73,7 @@ struct QueueView: View {
                 #endif
             }
             .overlay {
-                if player.queue.isEmpty {
+                if surface.queue.isEmpty {
                     ContentUnavailableView("Queue is empty", systemImage: "music.note.list")
                 }
             }
@@ -93,8 +98,8 @@ struct QueueView: View {
     /// offsets back to full-queue indices.
     @ViewBuilder
     private var queueList: some View {
-        let start = player.visibleQueueStartIndex
-        let entries = player.queue[start...]
+        let start = surface.visibleQueueStartIndex
+        let entries = surface.queue[start...]
         #if !os(macOS)
         List {
             queueRows(start: start, entries: entries)
@@ -111,38 +116,41 @@ struct QueueView: View {
         ForEach(Array(zip(entries.indices, entries)), id: \.1.id) { index, entry in
             QueueRow(
                 item: entry.item,
-                isCurrent: index == player.currentIndex,
-                isPlaying: player.isPlaying
+                isCurrent: index == surface.currentIndex,
+                isPlaying: surface.isPlaying,
+                isInteractive: true
             ) {
-                player.play(atQueueIndex: index)
+                surface.play(atQueueIndex: index)
             }
         }
+        // Remove commands the source too; only drag-to-reorder stays local
+        // (a nil onMove removes the affordance entirely).
         .onDelete { offsets in
-            player.removeFromQueue(atOffsets: IndexSet(offsets.map { $0 + start }))
+            surface.removeFromQueue(atOffsets: IndexSet(offsets.map { $0 + start }))
             #if os(macOS)
             selection = []
             #endif
         }
-        .onMove { offsets, destination in
-            player.moveQueue(
+        .onMove(perform: surface.isRemote ? nil : { offsets, destination in
+            surface.moveQueue(
                 fromOffsets: IndexSet(offsets.map { $0 + start }),
                 toOffset: destination + start
             )
-        }
+        })
     }
 
     #if os(macOS)
     /// The selection's full-queue indices, computed against the live queue so
     /// an id whose entry has since gone contributes nothing.
     private var selectedQueueOffsets: IndexSet {
-        IndexSet(player.queue.indices.filter { selection.contains(player.queue[$0].id) })
+        IndexSet(surface.queue.indices.filter { selection.contains(surface.queue[$0].id) })
     }
     #endif
 
     /// Scrolls the queue so the currently playing entry is centered.
     private func scrollToCurrentItem(using proxy: ScrollViewProxy) {
-        guard let index = player.currentIndex, player.queue.indices.contains(index) else { return }
-        let currentID = player.queue[index].id
+        guard let index = surface.currentIndex, surface.queue.indices.contains(index) else { return }
+        let currentID = surface.queue[index].id
         Task { @MainActor in
             // Let the List lay out its rows before scrolling.
             try? await Task.sleep(for: .milliseconds(50))
@@ -158,6 +166,9 @@ private struct QueueRow: View {
     let item: BaseItemDto
     let isCurrent: Bool
     let isPlaying: Bool
+    /// Whether tapping the row plays it — false for a monitored queue,
+    /// which is read-only until remote control lands.
+    let isInteractive: Bool
     let onPlay: () -> Void
 
     @Environment(SessionStore.self) private var session
@@ -170,13 +181,16 @@ private struct QueueRow: View {
         #if !os(macOS)
         Button(action: onPlay) { rowLabel }
             .buttonStyle(.plain)
+            .disabled(!isInteractive)
         #else
         // The single click belongs to the list's selection — macOS has no
         // edit mode — and playback is the deliberate second gesture. A
         // whole-row button would swallow the press and block the row's
         // drag-to-reorder, the same reason the library's rows stay bare.
         rowLabel
-            .onTapGesture(count: 2, perform: onPlay)
+            .onTapGesture(count: 2) {
+                if isInteractive { onPlay() }
+            }
         #endif
     }
 
