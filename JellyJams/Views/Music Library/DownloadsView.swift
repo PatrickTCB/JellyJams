@@ -570,13 +570,14 @@ private struct DownloadedGroupContextMenu: ViewModifier {
     @Environment(SessionStore.self) private var session
     @Environment(DownloadStore.self) private var downloads
     @Environment(PlayerController.self) private var player
+    @Environment(PlaybackRouter.self) private var playbackRouter
 
     func body(content: Content) -> some View {
         content.contextMenu {
             Button { player.play(tracks) } label: { Label("Play", systemImage: "play.fill") }
             Button { player.play(tracks, shuffled: true) } label: { Label("Shuffle", systemImage: "shuffle") }
-            Button { player.playNext(tracks) } label: { Label("Play Next", systemImage: "text.insert") }
-            Button { player.addToQueue(tracks) } label: { Label("Add to Queue", systemImage: "text.append") }
+            Button { playbackRouter.surface.playNext(tracks) } label: { Label("Play Next", systemImage: "text.insert") }
+            Button { playbackRouter.surface.addToQueue(tracks) } label: { Label("Add to Queue", systemImage: "text.append") }
 
             if group.kind == .album, !group.isFullyDownloaded, session.serverReachable {
                 Divider()
