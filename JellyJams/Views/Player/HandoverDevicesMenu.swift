@@ -35,6 +35,9 @@ struct HandoverDevicesMenu: View {
                 }
             }
             .disabled(handover.monitor == nil)
+            // Menu content appears as the menu opens: the user asked for
+            // other devices, so browse now (and prompt on first use).
+            .onAppear { handover.browseNow() }
 
             Divider()
 
