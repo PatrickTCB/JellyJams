@@ -1,0 +1,105 @@
+import CryptoKit
+import Foundation
+#if canImport(UIKit)
+import UIKit
+#endif
+
+/// The identity a Jelly Jams client presents to other devices on the LAN:
+/// which account and server it belongs to (the fingerprint), what kind of
+/// device it is, and what it is called.
+///
+/// The fingerprint scopes discovery, not security: it is the MD5 of the
+/// signed-in user id plus the normalized server address, so two devices meet
+/// only when they are signed into the same user on the same server — across
+/// Apple IDs, but never across Jellyfin users or servers. Authentication is
+/// a separate check (the presented access token, verified by the server).
+enum HandoverIdentity {
+    /// The Bonjour service type every client advertises and browses.
+    static let serviceType = "_jellyjams._tcp"
+    /// The wire protocol version, carried in TXT and every snapshot so a
+    /// newer client can stand down from an older one it cannot talk to.
+    static let protocolVersion = 1
+
+    /// The account+server scope two devices must share to see each other.
+    /// The server URL arrives normalized (``SessionStore/normalizeServerURL``
+    /// already produced it), so scheme, port and trailing-slash variants of
+    /// one address fingerprint identically.
+    static func fingerprint(userId: String, serverURL: URL) -> String {
+        let digest = Insecure.MD5.hash(data: Data((userId + serverURL.absoluteString).utf8))
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// The name this device shows in other devices' menus — the same name it
+    /// presents to the Jellyfin server.
+    @MainActor
+    static var deviceName: String { DeviceInfo.current().deviceName }
+
+    /// What kind of device this is, for the menu's icon: `iphone`, `ipad`,
+    /// `appletv`, `macbook`, `macmini`, `macstudio`, `macpro`, or
+    /// `desktopcomputer` when the Mac model cannot be told apart.
+    @MainActor
+    static var deviceClass: String {
+        #if os(iOS)
+        return UIDevice.current.model == "iPad" ? "ipad" : "iphone"
+        #elseif os(tvOS)
+        return "appletv"
+        #else
+        return macDeviceClass(modelIdentifier: macModelIdentifier)
+        #endif
+    }
+
+    /// The SF Symbol naming a device class in the handover menu. Anything
+    /// not a phone, tablet, TV, or one of the named Mac shapes falls back to
+    /// the tape reel.
+    static func symbol(for deviceClass: String) -> String {
+        switch deviceClass {
+        case "iphone": return "iphone"
+        case "ipad": return "ipad"
+        case "appletv": return "appletv"
+        case "macmini": return "macmini"
+        case "macstudio": return "macstudio"
+        case "macbook": return "macbook"
+        default: return "recordingtape"
+        }
+    }
+
+    /// Maps a Mac model identifier (`hw.model`) to a device class. Best
+    /// effort by design: Apple Silicon identifiers are generic ("Mac14,13"),
+    /// so only known models resolve to a specific shape and everything else
+    /// is a desktop. The table is pure so it can be unit-tested without a
+    /// Mac of each kind to hand.
+    static func macDeviceClass(modelIdentifier: String) -> String {
+        if modelIdentifier.hasPrefix("MacBook") { return "macbook" }
+        if modelIdentifier.hasPrefix("Macmini") { return "macmini" }
+        if modelIdentifier.hasPrefix("MacPro") { return "macpro" }
+        if modelIdentifier.hasPrefix("iMac") { return "desktopcomputer" }
+        switch modelIdentifier {
+        // Mac Studio: M1 Max/Ultra, M2 Max/Ultra.
+        case "Mac13,1", "Mac13,2", "Mac14,13", "Mac14,14":
+            return "macstudio"
+        // Mac Pro (2023).
+        case "Mac14,8":
+            return "macpro"
+        // MacBook Air (M2), MacBook Pro/Air (M3), MacBook Pro (M4).
+        case "Mac14,2", "Mac14,15",
+             "Mac15,3", "Mac15,6", "Mac15,7", "Mac15,8", "Mac15,9", "Mac15,10", "Mac15,11",
+             "Mac15,12", "Mac15,13",
+             "Mac16,1", "Mac16,5", "Mac16,6", "Mac16,7", "Mac16,8":
+            return "macbook"
+        default:
+            return "desktopcomputer"
+        }
+    }
+
+    #if os(macOS)
+    /// The Mac model identifier, e.g. "MacBookPro18,3" or "Mac14,13".
+    static var macModelIdentifier: String {
+        var size = 0
+        sysctlbyname("hw.model", nil, &size, nil, 0)
+        guard size > 0 else { return "" }
+        var buffer = [CChar](repeating: 0, count: size)
+        sysctlbyname("hw.model", &buffer, &size, nil, 0)
+        return String(cString: buffer)
+    }
+    #endif
+}

@@ -1,0 +1,531 @@
+import Foundation
+import Network
+import Observation
+import OSLog
+
+/// One active playback session discovered on the LAN: enough to show it in
+/// the handover menu (name, kind, preview) and to reach its API (endpoint).
+/// The id is the advertising device's install id, so the same device keeps
+/// its identity — and its preview — across browse updates.
+struct HandoverDevice: Identifiable, Equatable, Sendable {
+    let id: String
+    let name: String
+    let deviceClass: String
+    let endpoint: NWEndpoint
+    var lastActive: Date
+    var previewTitle: String?
+    var previewArtist: String?
+
+    var symbolName: String { HandoverIdentity.symbol(for: deviceClass) }
+
+    /// The menu's second line: "Song by Artist", truncated by the view.
+    var previewSubtitle: String? {
+        guard let previewTitle else { return nil }
+        if let previewArtist, !previewArtist.isEmpty {
+            return "\(previewTitle) by \(previewArtist)"
+        }
+        return previewTitle
+    }
+}
+
+/// Owns the handover feature: this device's advertisement and API server,
+/// the browse for other devices' sessions, and the monitor the player UI
+/// follows when one is picked up.
+///
+/// Lifecycle rules, all reconciled from observations rather than timers:
+/// - Advertise while signed in with a local session (playing *or paused*).
+/// - Browse while foregrounded and signed in — even during local playback,
+///   so the headphones menu can appear alongside AirPlay.
+/// - With no local session, auto-monitor the most recently active discovered
+///   device; local playback always takes precedence and ends monitoring.
+/// - Returning to this device from the menu holds that rule off — the device
+///   stays its own, idle or not — until a local listen starts.
+/// - Selecting a device while playing locally ditches the local listen the
+///   way playing another album would.
+@MainActor
+@Observable
+final class HandoverService {
+    private(set) var discoveredDevices: [HandoverDevice] = []
+    private(set) var monitor: RemotePlaybackMonitor?
+    let router: PlaybackRouter
+
+    /// Set from the app's scene phase. Browsing — and the local-network
+    /// permission it asks for — belongs to the foreground only.
+    var isForeground = false {
+        didSet { reconcileBrowsing() }
+    }
+
+    /// Set once the root UI has appeared and settled (see
+    /// ``RootContainerView``). Browsing must not start during scene
+    /// activation: on iOS the local-network permission flow raised before
+    /// the first frame stalls the launch on the launch screen — the
+    /// simulator has no such flow, so only a device shows it.
+    private(set) var isActivated = false
+
+    /// Opens the handover feature for browsing once the UI is on screen.
+    /// Browsing itself waits for a few seconds of continuous foreground
+    /// (see ``scheduleBrowseStart()``): on a cold launch — especially after
+    /// a reboot — the launch transition can still be in progress when the
+    /// root view appears, and starting the browse inside that window
+    /// stalls the launch on the launch screen.
+    func activate() {
+        guard !isActivated else { return }
+        isActivated = true
+        scheduleBrowseStart()
+    }
+
+    @ObservationIgnored private var browseStartTask: Task<Void, Never>?
+
+    private func scheduleBrowseStart() {
+        browseStartTask?.cancel()
+        browseStartTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard let self, !Task.isCancelled, self.isForeground else { return }
+            self.reconcileBrowsing()
+        }
+    }
+
+    @ObservationIgnored private weak var player: PlayerController?
+    @ObservationIgnored private weak var downloads: DownloadStore?
+    @ObservationIgnored private weak var preferences: PreferencesStore?
+    @ObservationIgnored private var client: JellyfinService?
+    @ObservationIgnored private var userId: String?
+    @ObservationIgnored private var fingerprint: String?
+    @ObservationIgnored private var instanceId: String?
+    @ObservationIgnored private var authenticator: HandoverAuthenticator?
+    @ObservationIgnored private var server: HandoverHTTPServer?
+    @ObservationIgnored private var browser: NWBrowser?
+    @ObservationIgnored private var playerObservation: Task<Void, Never>?
+    @ObservationIgnored private var nameObservation: Task<Void, Never>?
+    @ObservationIgnored private var previewTask: Task<Void, Never>?
+    /// Bumped on every local state change so monitors can tell something
+    /// happened between their five-second polls.
+    @ObservationIgnored private var seq = 0
+    /// Holds off auto-monitoring while a takeover is landing: between the
+    /// monitor ending and the adopted queue arriving there is a moment with
+    /// neither, and the reconciler must not fill it with a new monitor.
+    @ObservationIgnored private var isTakingOver = false
+    /// The user steered back to this device from a monitored session: stay
+    /// local — even idle, even with sessions discovered — until a local
+    /// listen starts or a remote session is picked again. Without this the
+    /// reconciler's idle rule would snap the same session straight back up.
+    /// Exposed for the views and tests; only the reconciler reads it.
+    private(set) var staysLocal = false
+
+    init(router: PlaybackRouter) {
+        self.router = router
+    }
+
+    /// The process-lifetime wiring: the player whose state is advertised
+    /// and whose precedence ends monitoring.
+    func configure(player: PlayerController, downloads: DownloadStore, preferences: PreferencesStore) {
+        self.player = player
+        self.downloads = downloads
+        self.preferences = preferences
+        nameObservation?.cancel()
+        nameObservation = Task { [weak self, weak preferences] in
+            guard let preferences else { return }
+            for await _ in Observations({ preferences.handoverDeviceName }).dropFirst() {
+                self?.reconcileAdvertising()
+            }
+        }
+        playerObservation?.cancel()
+        playerObservation = Task { [weak self, weak player] in
+            guard let player else { return }
+            let state = Observations({
+                (player.currentItem?.id, player.isPlaying, player.queue.map(\.id), player.isShuffled, player.repeatMode)
+            })
+            for await _ in state.dropFirst() {
+                guard let self else { return }
+                self.seq += 1
+                self.reconcileAdvertising()
+                self.reconcileMonitoring()
+            }
+        }
+    }
+
+    /// The signed-in wiring, re-run on every sign-in transition: identity,
+    /// the token verifier, and the two radios' lifecycles.
+    func configure(client: JellyfinService?, user: SessionStore.StoredUser?, deviceInfo: DeviceInfo) {
+        self.client = client
+        self.userId = user?.id
+        self.instanceId = deviceInfo.deviceId
+        self.fingerprint = user.map { HandoverIdentity.fingerprint(userId: $0.id, serverURL: $0.serverURL) }
+        self.authenticator = client.map { client in
+            HandoverAuthenticator { token in try await client.userId(forToken: token) }
+        }
+        // A hold on monitoring is this user's choice about a session they
+        // were watching; it does not survive the sign-in transition.
+        staysLocal = false
+        reconcileAdvertising()
+        reconcileBrowsing()
+    }
+
+    // MARK: - Monitoring
+
+    /// The user picked a device in the handover menu. A local listen is
+    /// ditched first — the same replacement semantics as playing another
+    /// album — then the picked session is followed.
+    func select(_ device: HandoverDevice) {
+        guard monitor?.device.id != device.id else { return }
+        // Picking a session is an answer to the hold either way.
+        staysLocal = false
+        if player?.currentItem != nil {
+            player?.abandonForMonitoring()
+        }
+        endMonitoring()
+        beginMonitoring(device)
+    }
+
+    /// The menu's entry for this device: stop following the remote session
+    /// and stay on this device's own listen. The local queue was ditched to
+    /// start following in the first place, so this lands on an empty player
+    /// — the same "Not Playing" screen a queue listened to its end gives.
+    /// The hold on auto-monitoring (``staysLocal``) is what keeps it there.
+    func returnToLocal() {
+        guard monitor != nil else { return }
+        endMonitoring()
+        staysLocal = true
+    }
+
+    /// "Move playback session here": the source answers its exact position
+    /// and pauses; this device adopts the listen and becomes the player.
+    func movePlaybackHere() {
+        guard let monitor, let player else { return }
+        Task {
+            guard let snapshot = await monitor.takeOver() else { return }
+            isTakingOver = true
+            endMonitoring()
+            await player.takeOver(snapshot)
+            isTakingOver = false
+            reconcileMonitoring()
+        }
+    }
+
+    func endMonitoring() {
+        monitor?.stop()
+        monitor = nil
+        router.monitor = nil
+    }
+
+    #if !os(tvOS)
+    /// A Handoff continuation naming a source device: find it on the LAN and
+    /// adopt its live listen. Returns false when the source is a different
+    /// account, cannot be found in time, or refuses the takeover — the caller
+    /// then falls back to opening the activity's anchored item.
+    func continueHandoff(_ payload: PlaybackHandoff.HandoverPayload) async -> Bool {
+        guard let fingerprint, payload.fingerprint == fingerprint,
+              let client, let token = client.credentials?.token, let player else { return false }
+        // The continuation arrives as the app foregrounds; make sure the
+        // browse is running so the source can be found.
+        isForeground = true
+        activate()
+        guard let device = await waitForDevice(instanceId: payload.instance, timeout: 8) else { return false }
+        do {
+            let response = try await HandoverHTTPClient.post(
+                endpoint: device.endpoint,
+                path: "/takeover",
+                token: token,
+                timeout: 8
+            )
+            guard response.status == 200 else { return false }
+            let snapshot = try JSONDecoder().decode(HandoverSnapshot.self, from: response.body)
+            isTakingOver = true
+            endMonitoring()
+            await player.takeOver(snapshot)
+            isTakingOver = false
+            reconcileMonitoring()
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// Waits for the browse to surface the named source. The browse may have
+    /// only just started (a cold continuation), so this polls rather than
+    /// expecting the device to be present at once.
+    private func waitForDevice(instanceId: String, timeout: TimeInterval) async -> HandoverDevice? {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if let device = discoveredDevices.first(where: { $0.id == instanceId }) { return device }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return discoveredDevices.first(where: { $0.id == instanceId })
+    }
+    #endif
+
+    private func beginMonitoring(_ device: HandoverDevice) {
+        guard let client, let token = client.credentials?.token else { return }
+        let monitor = RemotePlaybackMonitor(
+            device: device,
+            client: client,
+            token: token,
+            downloads: downloads
+        ) { [weak self] in
+            self?.monitorLost(device.id)
+        }
+        self.monitor = monitor
+        router.monitor = monitor
+        monitor.start()
+    }
+
+    private func monitorLost(_ deviceId: String) {
+        discoveredDevices.removeAll { $0.id == deviceId }
+        if monitor?.device.id == deviceId {
+            endMonitoring()
+        }
+        reconcileMonitoring()
+    }
+
+    private func reconcileMonitoring() {
+        guard let player, !isTakingOver else { return }
+        // Local playback takes precedence: starting a local listen ends
+        // monitoring, exactly as the ditch-on-select rule promises — and
+        // answers a hold from the menu: a listen here is the clearest
+        // possible statement that this device is where the user wants to be.
+        if player.currentItem != nil {
+            staysLocal = false
+            if monitor != nil { endMonitoring() }
+            return
+        }
+        // A monitored device that has gone away ends the monitor.
+        if let monitor, !discoveredDevices.contains(where: { $0.id == monitor.device.id }) {
+            endMonitoring()
+        }
+        // Idle with sessions about: follow the most recently active one —
+        // unless the user steered back to this device and nothing here has
+        // played since.
+        if monitor == nil, !staysLocal, let first = discoveredDevices.first {
+            beginMonitoring(first)
+        }
+    }
+
+    /// Makes a browse's full list of discovered devices current and
+    /// reconciles monitoring against it. The browse answers it with what
+    /// survives fingerprint and version filtering; the tests drive it
+    /// directly, since a unit-test host runs no Bonjour.
+    func publish(discovered devices: [HandoverDevice]) {
+        discoveredDevices = devices
+        reconcileMonitoring()
+    }
+
+    // MARK: - Advertising
+
+    private func reconcileAdvertising() {
+        let shouldAdvertise = client != nil && player?.currentItem != nil
+        guard shouldAdvertise else {
+            server?.stop()
+            server = nil
+            return
+        }
+        if let server {
+            server.updateService(name: effectiveDeviceName, txtRecord: currentTXT())
+        } else {
+            let server = HandoverHTTPServer { [weak self] request in
+                guard let self else { return .serviceUnavailable }
+                return await self.handle(request)
+            }
+            self.server = server
+            Task {
+                do {
+                    _ = try await server.start(
+                        serviceName: effectiveDeviceName,
+                        txtRecord: currentTXT()
+                    )
+                } catch {
+                    handoverLogger.error("Could not start the handover server: \(error.localizedDescription, privacy: .public)")
+                    if self.server === server { self.server = nil }
+                }
+            }
+        }
+    }
+
+    /// The name to advertise: the listener's chosen handover name when set,
+    /// else the system device name (generic on iOS without an entitlement).
+    /// The handover menu's own row is named by this too, so this device
+    /// lists exactly what its peers list it as.
+    var effectiveDeviceName: String {
+        let custom = preferences?.handoverDeviceName.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return custom.isEmpty ? HandoverIdentity.deviceName : custom
+    }
+
+    private func currentTXT() -> NWTXTRecord {
+        NWTXTRecord([
+            "fp": fingerprint ?? "",
+            "cls": HandoverIdentity.deviceClass,
+            "name": effectiveDeviceName,
+            "instance": instanceId ?? "",
+            "v": String(HandoverIdentity.protocolVersion),
+            "active": String(Int(Date().timeIntervalSince1970)),
+        ])
+    }
+
+    // MARK: - Browsing
+
+    private func reconcileBrowsing() {
+        let shouldBrowse = isActivated && isForeground && client != nil
+        if shouldBrowse {
+            guard browser == nil else { return }
+            let browser = NWBrowser(
+                for: .bonjourWithTXTRecord(type: HandoverIdentity.serviceType, domain: "local"),
+                using: .tcp
+            )
+            browser.browseResultsChangedHandler = { [weak self] results, _ in
+                Task { @MainActor in self?.applyBrowseResults(results) }
+            }
+            browser.start(queue: .main)
+            self.browser = browser
+            startPreviewPolling()
+        } else {
+            browseStartTask?.cancel()
+            browser?.cancel()
+            browser = nil
+            previewTask?.cancel()
+            previewTask = nil
+            if !discoveredDevices.isEmpty {
+                discoveredDevices = []
+                reconcileMonitoring()
+            }
+        }
+    }
+
+    private func applyBrowseResults(_ results: Set<NWBrowser.Result>) {
+        guard let fingerprint, let instanceId else {
+            discoveredDevices = []
+            return
+        }
+        var found: [HandoverDevice] = []
+        for result in results {
+            guard case .service(let name, _, _, _) = result.endpoint,
+                  case .bonjour(let txt) = result.metadata,
+                  txt["fp"] == fingerprint,
+                  txt["instance"] != instanceId,
+                  txt["v"] == String(HandoverIdentity.protocolVersion)
+            else { continue }
+            let id = txt["instance"] ?? name
+            let existing = discoveredDevices.first { $0.id == id }
+            found.append(HandoverDevice(
+                id: id,
+                name: txt["name"] ?? name,
+                deviceClass: txt["cls"] ?? "desktopcomputer",
+                endpoint: result.endpoint,
+                lastActive: Date(timeIntervalSince1970: Double(txt["active"] ?? "") ?? 0),
+                previewTitle: existing?.previewTitle,
+                previewArtist: existing?.previewArtist
+            ))
+        }
+        found.sort { $0.lastActive > $1.lastActive }
+        publish(discovered: found)
+    }
+
+    /// Keeps the menu's preview lines fresh: a quick `GET /session` per
+    /// discovered device every five seconds while browsing. The monitored
+    /// device is skipped — its own monitor already polls it.
+    private func startPreviewPolling() {
+        previewTask?.cancel()
+        previewTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(5))
+                guard let self else { return }
+                await self.refreshPreviews()
+            }
+        }
+    }
+
+    private func refreshPreviews() async {
+        guard let token = client?.credentials?.token else { return }
+        for device in discoveredDevices where device.id != monitor?.device.id {
+            guard let response = try? await HandoverHTTPClient.get(
+                endpoint: device.endpoint,
+                path: "/session",
+                token: token,
+                timeout: 3
+            ), response.status == 200,
+                  let snapshot = try? JSONDecoder().decode(HandoverSnapshot.self, from: response.body)
+            else { continue }
+            guard let index = discoveredDevices.firstIndex(where: { $0.id == device.id }) else { continue }
+            if discoveredDevices[index].previewTitle != snapshot.currentTitle
+                || discoveredDevices[index].previewArtist != snapshot.currentArtist {
+                discoveredDevices[index].previewTitle = snapshot.currentTitle
+                discoveredDevices[index].previewArtist = snapshot.currentArtist
+            }
+        }
+    }
+
+    // MARK: - API
+
+    private func handle(_ request: HandoverHTTPServer.Request) async -> HandoverHTTPServer.Response {
+        guard let userId, let authenticator else { return .serviceUnavailable }
+        guard let token = HandoverHTTPServer.bearerToken(fromAuthorization: request.headers["authorization"]) else {
+            return .unauthorized
+        }
+        do {
+            guard let verified = try await authenticator.userId(forToken: token), verified == userId else {
+                return .unauthorized
+            }
+        } catch {
+            // The verifying server could not be reached: fail closed.
+            return .serviceUnavailable
+        }
+        switch (request.method, request.path) {
+        case ("GET", "/session"):
+            guard var snapshot = player?.handoverSnapshot() else { return .notFound }
+            snapshot.seq = seq
+            snapshot.deviceName = effectiveDeviceName
+            guard let data = try? JSONEncoder().encode(snapshot) else { return .serviceUnavailable }
+            return .json(data)
+        case ("POST", "/takeover"):
+            guard let snapshot = player?.handoverTakeoverSnapshot() else { return .notFound }
+            guard let data = try? JSONEncoder().encode(snapshot) else { return .serviceUnavailable }
+            return .json(data)
+        case ("POST", "/control"):
+            guard let command = try? JSONDecoder().decode(HandoverControl.self, from: request.body) else {
+                return .badRequest
+            }
+            await apply(command)
+            return HandoverHTTPServer.Response(status: 204, body: Data())
+        default:
+            return .notFound
+        }
+    }
+
+    /// Applies a remote command to the local player exactly as a local tap
+    /// would. Appends resolve their item ids against this device's server;
+    /// queue edits map the named entry ids back to offsets.
+    func apply(_ command: HandoverControl) async {
+        guard let player else { return }
+        switch command.action {
+        case .togglePlayPause: player.togglePlayPause()
+        case .play: player.playOrResume()
+        case .pause: player.pause()
+        case .next: player.next()
+        case .previous: player.previous()
+        case .toggleShuffle: player.toggleShuffle()
+        case .cycleRepeat: player.cycleRepeatMode()
+        case .toggleInfiniteQueue:
+            // The switch is the player's preference, so the source flips
+            // its own — and the observation the player keeps on it tops
+            // the listen up right away, exactly as a local tap would.
+            guard let preferences, preferences.isBackendConfigured else { return }
+            preferences.infiniteQueueEnabled.toggle()
+        case .clearUpcoming: player.clearUpcoming()
+        case .addToQueue:
+            guard let ids = command.itemIds, let client,
+                  let items = try? await client.tracks(byIds: ids), !items.isEmpty else { return }
+            player.addToQueue(items)
+        case .playNext:
+            guard let ids = command.itemIds, let client,
+                  let items = try? await client.tracks(byIds: ids), !items.isEmpty else { return }
+            player.playNext(items)
+        case .removeFromQueue:
+            guard let entryIds = command.entryIds else { return }
+            let wanted = Set(entryIds)
+            let offsets = IndexSet(player.queue.indices.filter { wanted.contains(player.queue[$0].id) })
+            player.removeFromQueue(atOffsets: offsets)
+        case .playAt:
+            guard let entryId = command.entryId,
+                  let index = player.queue.firstIndex(where: { $0.id == entryId }) else { return }
+            player.play(atQueueIndex: index)
+        }
+    }
+}
