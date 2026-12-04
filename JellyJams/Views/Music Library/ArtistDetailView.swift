@@ -21,6 +21,17 @@ struct ArtistDetailView: View {
 
     private var overview: LibraryRepository.ArtistOverview { loader.value }
 
+    /// macOS only: suggestion tiles stop growing at 80% of the header cover,
+    /// so the row reads as suggestions instead of outweighing the artist the
+    /// page is about. Other platforms keep the full-width flexible tiles.
+    private var similarTileMaxWidth: CGFloat? {
+        #if os(macOS)
+        CollectionHeader.artworkWidth * 0.8
+        #else
+        nil
+        #endif
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
@@ -64,6 +75,7 @@ struct ArtistDetailView: View {
                     kind: .artists,
                     item: artist,
                     availableWidth: contentWidth,
+                    maxTileWidth: similarTileMaxWidth,
                     onHasContentChange: { similarHasContent = $0 },
                     onWrapDown: focusBottom == .similar ? { isTopFocused = true } : nil
                 )

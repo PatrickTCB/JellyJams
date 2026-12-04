@@ -17,6 +17,9 @@ struct SimilarItemsSection: View {
     let item: BaseItemDto
     /// Width of the screen hosting this row, measured by the parent.
     let availableWidth: CGFloat
+    /// Upper bound on a tile's width — the artwork fills its column, so this
+    /// caps the artwork. Nil leaves the tiles sharing the row's full width.
+    var maxTileWidth: CGFloat? = nil
     /// Padding for the row itself. A `List` row has to inset its own content —
     /// insets applied by the caller would also pad the invisible placeholder
     /// this shows while it has nothing, leaving a gap under the track list.
@@ -123,10 +126,11 @@ struct SimilarItemsSection: View {
 
     /// Fixed rather than adaptive columns: the request already asked for the
     /// number that fits, so the row should lay out as that many tiles even when
-    /// the server returns fewer.
+    /// the server returns fewer. The flexible maximum clamps how far a tile
+    /// grows on a wide host; leftover width stays at the row's trailing edge.
     private var columns: [GridItem] {
         Array(
-            repeating: GridItem(.flexible(), spacing: 16, alignment: .top),
+            repeating: GridItem(.flexible(maximum: maxTileWidth ?? .infinity), spacing: 16, alignment: .top),
             count: count ?? Self.narrowCount
         )
     }

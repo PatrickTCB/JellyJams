@@ -4,6 +4,11 @@ import SwiftUI
 /// artist pages, online and downloaded: artwork, title, subtitle and
 /// Play/Shuffle actions, plus Instant Mix when online.
 struct CollectionHeader: View {
+    /// The cover's width in the side-by-side layout. Exposed so a hosting
+    /// page can size related content against it — the artist page's macOS
+    /// similar-items tile cap.
+    static let artworkWidth: CGFloat = 160
+
     let item: BaseItemDto
     var subtitle: String?
     var isCircular = false
@@ -32,7 +37,7 @@ struct CollectionHeader: View {
     var body: some View {
         ViewThatFits(in: .horizontal) {
             HStack(alignment: .bottom, spacing: 20) {
-                artwork.frame(width: 160, height: 160)
+                artwork.frame(width: Self.artworkWidth, height: Self.artworkWidth)
                 info(alignment: .leading)
                 Spacer(minLength: 0)
             }

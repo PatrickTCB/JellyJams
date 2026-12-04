@@ -97,6 +97,7 @@ struct TrackListDetail: View {
                     kind: .albums,
                     item: headerItem,
                     availableWidth: contentWidth,
+                    maxTileWidth: similarTileMaxWidth,
                     contentInsets: EdgeInsets(top: 16, leading: 16, bottom: 16, trailing: 16),
                     onHasContentChange: { similarHasContent = $0 },
                     onWrapDown: focusBottom == .similar ? { isTopFocused = true } : nil
@@ -338,10 +339,26 @@ struct TrackListDetail: View {
 
     // MARK: - Header
 
+    /// The header cover's width in the side-by-side layout — the reference
+    /// the macOS suggestion-tile cap is derived from.
+    private static let headerArtworkWidth: CGFloat = 180
+
+    /// macOS only: suggestion tiles stop growing at 80% of the header cover,
+    /// so the row reads as suggestions instead of outweighing the album the
+    /// page is about. Other platforms keep the full-width flexible tiles.
+    private var similarTileMaxWidth: CGFloat? {
+        #if os(macOS)
+        Self.headerArtworkWidth * ArtworkImage.sizeMultiplier * 0.8
+        #else
+        nil
+        #endif
+    }
+
     private var header: some View {
         ViewThatFits(in: .horizontal) {
             HStack(alignment: .bottom, spacing: 20) {
-                artwork.frame(width: 180 * ArtworkImage.sizeMultiplier, height: 180 * ArtworkImage.sizeMultiplier)
+                artwork.frame(width: Self.headerArtworkWidth * ArtworkImage.sizeMultiplier,
+                              height: Self.headerArtworkWidth * ArtworkImage.sizeMultiplier)
                 info(alignment: .leading)
                 Spacer(minLength: 0)
             }
