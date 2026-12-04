@@ -103,6 +103,7 @@ targets:
     supportedDestinations: [macOS, iOS, tvOS]
     sources:
       - path: JellyJamsTests
+        type: syncedFolder
     dependencies:
       - target: JellyJams
     settings:
