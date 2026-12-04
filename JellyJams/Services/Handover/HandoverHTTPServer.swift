@@ -208,8 +208,9 @@ final class HandoverHTTPServer: @unchecked Sendable {
 
             let finish: @Sendable () -> Void = { [weak self] in
                 connection.cancel()
-                self?.queue.async {
-                    self?.liveConnections.removeAll { $0 === connection }
+                guard let self else { return }
+                self.queue.async {
+                    self.liveConnections.removeAll { $0 === connection }
                 }
             }
 
@@ -222,7 +223,7 @@ final class HandoverHTTPServer: @unchecked Sendable {
                 }
             }
 
-            func receive() {
+            @Sendable func receive() {
                 connection.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { data, _, isComplete, error in
                     self.queue.async {
                         guard !state.responded else { return }
@@ -453,7 +454,7 @@ enum HandoverHTTPClient {
                     break
                 }
             }
-            func receive() {
+            @Sendable func receive() {
                 connection.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { data, _, isComplete, error in
                     queue.async {
                         if let data, !data.isEmpty { state.buffer.append(data) }
