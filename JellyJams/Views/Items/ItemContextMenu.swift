@@ -10,6 +10,7 @@ struct ItemContextMenu: ViewModifier {
 
     @Environment(SessionStore.self) private var session
     @Environment(PlayerController.self) private var player
+    @Environment(PlaybackRouter.self) private var playbackRouter
     @Environment(LibraryNavigator.self) private var navigator
     @Environment(PlaylistStore.self) private var playlistStore
     @Environment(FavouriteStore.self) private var favourites
@@ -224,9 +225,9 @@ struct ItemContextMenu: ViewModifier {
                 case .shuffle:
                     player.play(tracks, shuffled: true, source: item)
                 case .playNext:
-                    player.playNext(tracks)
+                    playbackRouter.surface.playNext(tracks)
                 case .addToQueue:
-                    player.addToQueue(tracks)
+                    playbackRouter.surface.addToQueue(tracks)
                 case .addToPlaylist(let playlistId):
                     try await playlistStore.add(itemIds: tracks.compactMap(\.id),
                                                 toPlaylistWithId: playlistId)
