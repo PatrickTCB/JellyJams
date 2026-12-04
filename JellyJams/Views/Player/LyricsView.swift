@@ -18,26 +18,30 @@ struct LyricsView: View {
     var track: BaseItemDto?
 
     @Environment(SessionStore.self) private var session
-    @Environment(PlayerController.self) private var player
+    @Environment(PlaybackRouter.self) private var playbackRouter
     @Environment(\.dismiss) private var dismiss
 
     @State private var loader = LoadableModel(LyricTimeline())
 
     private var timeline: LyricTimeline { loader.value }
 
+    /// The playback being followed — local, or the monitored session, whose
+    /// lyrics resolve against this device's server like any other item's.
+    private var surface: any PlaybackSurface { playbackRouter.surface }
+
     /// The song whose lyrics are on screen.
-    private var item: BaseItemDto? { track ?? player.currentItem }
+    private var item: BaseItemDto? { track ?? surface.currentItem }
 
     /// Whether the song on screen is the one playing — the only song the
     /// clock is timing, so the only one with a line being sung.
     private var isCurrent: Bool {
         guard let id = item?.id else { return false }
-        return id == player.currentItem?.id
+        return id == surface.currentItem?.id
     }
 
     var body: some View {
         NavigationStack {
-            LyricLines(timeline: timeline, isCurrent: isCurrent)
+            LyricLines(timeline: timeline, isCurrent: isCurrent, clock: surface.clock)
                 // A new track's lines start from the top, not from wherever
                 // the last track's were scrolled to.
                 .id(item?.id)
@@ -137,16 +141,16 @@ struct LyricsView: View {
 /// The lines themselves, with the one being sung highlighted and scrolled to
 /// the middle of the sheet.
 ///
-/// The only part of the sheet that observes ``PlaybackClock``, which ticks
-/// every half second: the current line is worked out here, once per tick, and
-/// handed to each row as a plain flag.
+/// The only part of the sheet that observes the ``PlaybackClock``, which
+/// ticks every half second: the current line is worked out here, once per
+/// tick, and handed to each row as a plain flag. The clock arrives from the
+/// playback surface — the local player's, or the monitored session's.
 private struct LyricLines: View {
     let timeline: LyricTimeline
     /// Whether the song is the one playing. The clock times only that one,
     /// so any other song's lines are shown with none of them current.
     let isCurrent: Bool
-
-    @Environment(PlaybackClock.self) private var clock
+    let clock: PlaybackClock
     @State private var position = ScrollPosition(idType: Int.self)
     /// Set while the listener scrolls the lines by hand, so following the
     /// song doesn't drag them back mid-gesture. Following picks up again at
