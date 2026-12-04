@@ -31,12 +31,21 @@ final class AppServices {
     let downloads = DownloadStore()
     let pinnedItems = PinnedItemsStore()
     let networkStatus = NetworkStatus()
+    let playbackRouter: PlaybackRouter
+    let handover: HandoverService
 
     /// The signed-in state the graph was last wired for, so wiring re-runs on
     /// every transition but never twice for the same state.
     private var lastWiredSignedIn: Bool?
 
     private init() {
+        // The player UI follows whichever playback is active — the local
+        // player or a monitored remote session — through the router; the
+        // handover service owns the swap.
+        playbackRouter = PlaybackRouter(player: player)
+        handover = HandoverService(router: playbackRouter)
+        handover.configure(player: player, downloads: downloads, preferences: preferences)
+
         // Wiring follows the signed-in state wherever it changes, including
         // sign-in and sign-out that happen with no UI on screen. A change
         // arrives once it has landed — a sign-in's client and user together —
@@ -143,6 +152,7 @@ final class AppServices {
         if signedIn {
             player.configure(client: client)
             player.configure(favourites: favourites)
+            handover.configure(client: client, user: user, deviceInfo: session.deviceInfo)
             downloads.configure(client: client)
             playlistStore.configure(client: client)
             favourites.configure(client: client)
@@ -165,6 +175,7 @@ final class AppServices {
             }
         } else {
             player.clearQueue()
+            handover.configure(client: nil, user: nil, deviceInfo: session.deviceInfo)
             if isSigningOut {
                 forgetEverything()
             }
