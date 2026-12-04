@@ -355,11 +355,10 @@ struct PlayerView: View {
             }
             #endif
 
-            // Handover: the other devices' sessions discovered on the LAN,
-            // whenever any exist — alongside AirPlay when both apply.
-            if !handover.discoveredDevices.isEmpty {
-                HandoverDevicesMenu()
-            }
+            // Handover: always shown, since this device is always listed.
+            // Opening it starts the browse, which raises the local-network
+            // prompt on first use.
+            HandoverDevicesMenu()
 
             // The current track's lyrics. Always in the row, so the controls
             // don't shift as tracks change, and disabled when there are none
