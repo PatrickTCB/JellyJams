@@ -10,10 +10,16 @@ import UIKit
 struct PlayerView: View {
     @Environment(SessionStore.self) private var session
     @Environment(PlayerController.self) private var player
-    @Environment(PlaybackClock.self) private var clock
+    @Environment(PlaybackRouter.self) private var playbackRouter
+    @Environment(HandoverService.self) private var handover
     @Environment(DownloadStore.self) private var downloads
-    @Environment(PreferencesStore.self) private var preferences
     @Environment(\.dismiss) private var dismiss
+
+    /// The playback being rendered: this device's own, or the remote session
+    /// being monitored. The clock comes from the same surface, so the
+    /// scrubber and readouts tick whichever listen is on screen.
+    private var surface: any PlaybackSurface { playbackRouter.surface }
+    private var clock: PlaybackClock { surface.clock }
 
     @State private var isScrubbing = false
     @State private var scrubTime: Double = 0
@@ -33,7 +39,7 @@ struct PlayerView: View {
         HStack(spacing: 24) {
             Spacer(minLength: 0)
 
-            let currentItem = player.currentItem
+            let currentItem = surface.currentItem
             // A downloaded track's cover comes from disk, never from the server.
             let localArtworkURL = currentItem.flatMap(downloads.localArtworkURL(for:))
             ArtworkImage(url: currentItem.flatMap { session.library.artworkURL(for: $0, size: 800) }, localURL: localArtworkURL, cornerRadius: 12)
@@ -43,12 +49,18 @@ struct PlayerView: View {
 
             VStack(spacing: 6) {
                 handle
-                Text(player.currentItem?.displayName ?? "Not Playing")
+                Text(surface.currentItem?.displayName ?? "Not Playing")
                     .font(.title2.bold())
                     .lineLimit(2)
                     .multilineTextAlignment(.center)
-                if let artist = player.currentItem?.subtitleArtist {
+                if let artist = surface.currentItem?.subtitleArtist {
                     Text(artist).font(.title3).foregroundStyle(.secondary).lineLimit(1)
+                }
+                if surface.isRemote, let device = handover.monitor?.device {
+                    Text("Playing on \(device.name)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
                 scrubber
                 transport
@@ -79,7 +91,7 @@ struct PlayerView: View {
             handle
             Spacer(minLength: 0)
 
-            let currentItem = player.currentItem
+            let currentItem = surface.currentItem
             // A downloaded track's cover comes from disk, never from the server.
             let localArtworkURL = currentItem.flatMap(downloads.localArtworkURL(for:))
             ArtworkImage(url: currentItem.flatMap { session.library.artworkURL(for: $0, size: 800) }, localURL: localArtworkURL, cornerRadius: 12)
@@ -88,12 +100,18 @@ struct PlayerView: View {
                 .padding(.horizontal)
 
             VStack(spacing: 6) {
-                Text(player.currentItem?.displayName ?? "Not Playing")
+                Text(surface.currentItem?.displayName ?? "Not Playing")
                     .font(.title2.bold())
                     .lineLimit(2)
                     .multilineTextAlignment(.center)
-                if let artist = player.currentItem?.subtitleArtist {
+                if let artist = surface.currentItem?.subtitleArtist {
                     Text(artist).font(.title3).foregroundStyle(.secondary).lineLimit(1)
+                }
+                if surface.isRemote, let device = handover.monitor?.device {
+                    Text("Playing on \(device.name)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
             }
             .padding(.horizontal)
@@ -118,7 +136,7 @@ struct PlayerView: View {
                 Image(systemName: "chevron.down").font(.headline)
             }.buttonStyle(.glassProminent)
             Spacer()
-            if let item = player.currentItem {
+            if let item = surface.currentItem {
                 // The same submenu the song's context menu offers — the song,
                 // its album, its artists — shown icon-only, and nothing at
                 // all when the backend can't take bans.
@@ -134,7 +152,43 @@ struct PlayerView: View {
         .remoteFocusSection()
     }
 
-    private var scrubber: some View {
+    @ViewBuilder private var scrubber: some View {
+        if surface.isRemote {
+            remoteScrubber
+        } else {
+            localScrubber
+        }
+    }
+
+    /// Monitoring another device: the position is theirs to seek, so the bar
+    /// is greyed out and the one action offered is moving the listen here.
+    /// tvOS gets a focusable button in the scrub row's place — its idiom for
+    /// a control the remote can reach — with the position shown above it.
+    @ViewBuilder private var remoteScrubber: some View {
+        #if os(tvOS)
+        VStack(spacing: 8) {
+            ProgressView(value: clock.currentTime, total: max(clock.duration, 0.1))
+                .frame(maxWidth: .infinity)
+            scrubberTimes
+            Button("Move playback session here") { handover.movePlaybackHere() }
+                .buttonStyle(.borderedProminent)
+        }
+        .padding(.horizontal)
+        .remoteFocusSection()
+        #else
+        VStack(spacing: 8) {
+            Slider(value: .constant(clock.currentTime), in: 0...max(clock.duration, 0.1))
+                .disabled(true)
+            scrubberTimes
+            Button("Move playback session here") { handover.movePlaybackHere() }
+                .buttonStyle(.glass)
+        }
+        .padding(.horizontal)
+        .remoteFocusSection()
+        #endif
+    }
+
+    private var localScrubber: some View {
         #if os(tvOS)
         // tvOS has no Slider, so the bar is a focusable button that stands in
         // for one: select grabs the playhead (scrub mode), left/right moves it,
@@ -143,7 +197,7 @@ struct PlayerView: View {
         // skip. The system Now Playing overlay still offers its own scrubbing.
         Button {
             if isScrubbing {
-                player.seek(to: scrubTime)
+                surface.seek(to: scrubTime)
                 isScrubbing = false
             } else {
                 scrubTime = clock.currentTime
@@ -176,7 +230,7 @@ struct PlayerView: View {
         // go of the slider.
         .onChange(of: isScrubberFocused) { _, focused in
             if !focused, isScrubbing {
-                player.seek(to: scrubTime)
+                surface.seek(to: scrubTime)
                 isScrubbing = false
             }
         }
@@ -194,7 +248,7 @@ struct PlayerView: View {
                         isScrubbing = true
                         scrubTime = clock.currentTime
                     } else {
-                        player.seek(to: scrubTime)
+                        surface.seek(to: scrubTime)
                         isScrubbing = false
                     }
                 }
@@ -225,22 +279,22 @@ struct PlayerView: View {
         if isScrubbing {
             scrubTime = max(0, min(scrubTime + delta, clock.duration))
         } else {
-            player.seek(to: clock.currentTime + delta)
+            surface.seek(to: clock.currentTime + delta)
         }
     }
     #endif
 
     private var transport: some View {
         HStack(spacing: 40) {
-            Button { player.previous() } label: {
+            Button { surface.previous() } label: {
                 Image(systemName: "backward.fill").font(.title)
             }
             .buttonStyle(.plain)
 
             // The start/stop haptic answers the player's state, not this
             // press — see the feedback on the transport below.
-            Button { player.togglePlayPause() } label: {
-                Image(systemName: player.isPlaying ? "pause.circle.fill" : "play.circle.fill")
+            Button { surface.togglePlayPause() } label: {
+                Image(systemName: surface.isPlaying ? "pause.circle.fill" : "play.circle.fill")
                     .font(.system(size: 64))
             }
             .buttonStyle(.plain)
@@ -248,11 +302,11 @@ struct PlayerView: View {
             .keyboardShortcut(.space, modifiers: [])
             #endif
 
-            Button { player.next() } label: {
+            Button { surface.next() } label: {
                 Image(systemName: "forward.fill").font(.title)
             }
             .buttonStyle(.plain)
-            .disabled(!player.canGoNext)
+            .disabled(!surface.canGoNext)
         }
         .remoteFocusSection()
         // While the player is up it is the active presentation, so the
@@ -261,7 +315,7 @@ struct PlayerView: View {
         // root hosts the same feeling for every other source and stands down
         // while the player is showing, so the two never double-fire (see
         // ``RootContainerView``).
-        .sensoryFeedback(trigger: player.isPlaying) { _, _ in
+        .sensoryFeedback(trigger: surface.isPlaying) { _, _ in
             .impact(weight: .heavy, intensity: 1)
         }
     }
@@ -273,9 +327,17 @@ struct PlayerView: View {
         HStack(spacing: 16) {
             Color.clear.frame(maxWidth: .infinity, maxHeight: 0)
             secondaryButtons.fixedSize()
-            VolumeSlider()
-                .frame(minWidth: 80, maxWidth: 160)
-                .frame(maxWidth: .infinity, alignment: .trailing)
+            if surface.isRemote {
+                // The volume belongs to the device actually playing; the
+                // space stays so the buttons keep their centring.
+                Color.clear
+                    .frame(minWidth: 80, maxWidth: 160)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            } else {
+                VolumeSlider()
+                    .frame(minWidth: 80, maxWidth: 160)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
         }
         .padding(.horizontal)
         #else
@@ -284,11 +346,21 @@ struct PlayerView: View {
     }
 
     private var secondaryButtons: some View {
-        HStack(spacing: 32) {
+        HStack(spacing: 24) {
             #if os(iOS)
-            AirPlayPicker()
+            // AirPlay routes this device's own audio, so it belongs to a
+            // local session — playing or paused.
+            if player.currentItem != nil {
+                AirPlayPicker()
+            }
             #endif
-            
+
+            // Handover: the other devices' sessions discovered on the LAN,
+            // whenever any exist — alongside AirPlay when both apply.
+            if !handover.discoveredDevices.isEmpty {
+                HandoverDevicesMenu()
+            }
+
             // The current track's lyrics. Always in the row, so the controls
             // don't shift as tracks change, and disabled when there are none
             // to show: nothing playing, or a track the server has no lyrics
@@ -298,24 +370,24 @@ struct PlayerView: View {
                 Image(systemName: "quote.bubble")
             }
             .buttonStyle(.plain)
-            .disabled(!(player.currentItem?.supportsLyrics ?? false))
+            .disabled(!(surface.currentItem?.supportsLyrics ?? false))
             .sensoryFeedback(trigger: isPresentingLyrics) { _, isPresenting in
                 isPresenting ? .selection : nil
             }
 
-            Button { player.toggleShuffle() } label: {
+            Button { surface.toggleShuffle() } label: {
                 Image(systemName: "shuffle")
-                    .foregroundStyle(player.isShuffled ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                    .foregroundStyle(surface.isShuffled ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
             }
             .buttonStyle(.plain)
-            .sensoryFeedback(.selection, trigger: player.isShuffled)
+            .sensoryFeedback(.selection, trigger: surface.isShuffled)
 
-            Button { player.cycleRepeatMode() } label: {
-                Image(systemName: player.repeatMode.systemImage)
-                    .foregroundStyle(player.repeatMode == .repeatNone ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tint))
+            Button { surface.cycleRepeatMode() } label: {
+                Image(systemName: surface.repeatMode.systemImage)
+                    .foregroundStyle(surface.repeatMode == .repeatNone ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tint))
             }
             .buttonStyle(.plain)
-            .sensoryFeedback(.selection, trigger: player.repeatMode)
+            .sensoryFeedback(.selection, trigger: surface.repeatMode)
 
             // The same preference in the backend settings sheet's toggle edits —
             // Infinite Queue is one switch with two handles. Lit while on;
@@ -323,14 +395,19 @@ struct PlayerView: View {
             // than refusing the tap. With no backend configured there is
             // nothing to switch at all, so the button stands down on the one
             // common state every backend behaviour shares
-            // (``PreferencesStore/isBackendConfigured``).
-            if preferences.isBackendConfigured {
-                Button { preferences.infiniteQueueEnabled.toggle() } label: {
+            // (``PreferencesStore/isBackendConfigured``) — and the surface
+            // says which state that is: this device's own choice locally, the
+            // source's as its snapshots publish it while monitoring, nil when
+            // the source has no backend to extend with. A tap on a monitored
+            // session is a `/control` command the playing device applies to
+            // its own queue.
+            if surface.infiniteQueueEnabled != nil {
+                Button { surface.toggleInfiniteQueue() } label: {
                     Image(systemName: "infinity")
-                        .foregroundStyle(preferences.infiniteQueueEnabled ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                        .foregroundStyle(surface.infiniteQueueEnabled == true ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
                 }
                 .buttonStyle(.plain)
-                .sensoryFeedback(.selection, trigger: preferences.infiniteQueueEnabled)
+                .sensoryFeedback(.selection, trigger: surface.infiniteQueueEnabled)
             }
 
             Button { showingQueue = true } label: {
