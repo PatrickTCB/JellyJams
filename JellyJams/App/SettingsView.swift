@@ -130,6 +130,18 @@ struct SettingsView: View {
             }
 
             Section {
+                TextField("Device Name", text: Bindable(preferences).handoverDeviceName, prompt: Text("This device"))
+                    #if os(iOS)
+                    .textInputAutocapitalization(.words)
+                    .autocorrectionDisabled()
+                    #endif
+            } header: {
+                Text("Handover")
+            } footer: {
+                Text("The name other devices show for this one in their handover menu. Leave empty to use the system device name.")
+            }
+
+            Section {
                 Button {
                     isShowingBackendSettings = true
                 } label: {
