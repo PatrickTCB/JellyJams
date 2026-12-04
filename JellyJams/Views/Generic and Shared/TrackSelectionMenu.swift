@@ -13,6 +13,7 @@ struct TrackSelectionMenu: View {
     let tracks: [BaseItemDto]
 
     @Environment(PlayerController.self) private var player
+    @Environment(PlaybackRouter.self) private var playbackRouter
     @Environment(PlaylistStore.self) private var playlistStore
     @Environment(\.offlineBrowsing) private var offlineBrowsing
 
@@ -23,8 +24,8 @@ struct TrackSelectionMenu: View {
 
     var body: some View {
         Menu {
-            Button { player.playNext(tracks) } label: { Label("Play Next", systemImage: "text.insert") }
-            Button { player.addToQueue(tracks) } label: { Label("Add to Queue", systemImage: "text.append") }
+            Button { playbackRouter.surface.playNext(tracks) } label: { Label("Play Next", systemImage: "text.insert") }
+            Button { playbackRouter.surface.addToQueue(tracks) } label: { Label("Add to Queue", systemImage: "text.append") }
 
             Menu {
                 Button {

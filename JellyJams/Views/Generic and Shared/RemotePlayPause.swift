@@ -38,12 +38,19 @@ extension FocusedValues {
 /// sheet on its own content.
 private struct RemotePlayPauseModifier: ViewModifier {
     @Environment(PlayerController.self) private var player
+    @Environment(PlaybackRouter.self) private var playbackRouter
     @FocusedValue(\.remotePlayAction) private var focusedPlayAction
 
     func body(content: Content) -> some View {
         #if os(tvOS)
         content.onPlayPauseCommand {
-            if let focusedPlayAction, player.currentItem == nil {
+            // A monitored session's play/pause commands the source over
+            // POST /control; it must not start whatever focused item the
+            // listener happens to be browsing.
+            let surface = playbackRouter.surface
+            if surface.isRemote {
+                surface.togglePlayPause()
+            } else if let focusedPlayAction, player.currentItem == nil {
                 focusedPlayAction()
             } else {
                 player.togglePlayPause()
