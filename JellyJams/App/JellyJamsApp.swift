@@ -48,6 +48,9 @@ struct JellyJamsApp: App {
     #if os(macOS)
     private let updaterController: SPUStandardUpdaterController
     #endif
+    /// Handover browses for other devices' sessions only while a scene is
+    /// foregrounded; the phase is handed to the service as it changes.
+    @Environment(\.scenePhase) private var scenePhase
 
     init() {
         // Referencing `shared` here forces the service graph, its session
@@ -80,6 +83,11 @@ struct JellyJamsApp: App {
                 .environment(services.downloads)
                 .environment(services.pinnedItems)
                 .environment(services.networkStatus)
+                .environment(services.playbackRouter)
+                .environment(services.handover)
+                .onChange(of: scenePhase, initial: true) { _, phase in
+                    services.handover.isForeground = phase == .active
+                }
                 .frame(minWidth: 400, minHeight: 300)
         }
         #if !os(tvOS)
@@ -120,6 +128,7 @@ struct JellyJamsApp: App {
                 .environment(services.bans)
                 .environment(services.pinnedItems)
                 .environment(services.networkStatus)
+                .environment(services.playbackRouter)
         }
         // A settings scene is fixed to its content's size by default, which
         // leaves no way to widen the window when a long server address or a
