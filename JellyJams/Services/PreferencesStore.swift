@@ -54,6 +54,7 @@ final class PreferencesStore {
         static let defaultPlayback = "defaultPlayback"
         static let infiniteQueueEnabled = "infiniteQueueEnabled"
         static let audioNormalizationEnabled = "audioNormalizationEnabled"
+        static let handoverDeviceName = "handoverDeviceName"
     }
 
     /// The whole reset a Jellyfin server sign-out performs: every setting
@@ -66,6 +67,7 @@ final class PreferencesStore {
         showsCompleteAlbumsOnly = true
         defaultPlayback = nil
         audioNormalizationEnabled = true
+        handoverDeviceName = ""
     }
 
     /// Whether album and artist screens look up similar music.
@@ -217,6 +219,14 @@ final class PreferencesStore {
         didSet { defaults.set(audioNormalizationEnabled, forKey: Key.audioNormalizationEnabled) }
     }
 
+    /// The name this device shows in other devices' handover menus. Empty
+    /// falls back to the system device name — which iOS reports generically
+    /// ("iPhone") without a special entitlement, so a listener who wants
+    /// "14" or "studio" types it here.
+    var handoverDeviceName: String {
+        didSet { defaults.set(handoverDeviceName, forKey: Key.handoverDeviceName) }
+    }
+
     private let defaults: UserDefaults
 
     /// The repeat limits the backend answers with for an account that never
@@ -243,6 +253,7 @@ final class PreferencesStore {
         // Off until asked for: an absent key must not switch the feature on.
         infiniteQueueEnabled = defaults.object(forKey: Key.infiniteQueueEnabled) as? Bool ?? false
         audioNormalizationEnabled = defaults.object(forKey: Key.audioNormalizationEnabled) as? Bool ?? true
+        handoverDeviceName = defaults.string(forKey: Key.handoverDeviceName) ?? ""
     }
 
     /// The ending to match, or nil when there is nothing to match with.
