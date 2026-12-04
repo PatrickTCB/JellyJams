@@ -110,6 +110,24 @@ final class JellyfinService: Sendable {
         try await apiClient.signIn(username: username, password: password)
     }
 
+    /// The user a presented access token authenticates as, verified by the
+    /// server itself (`GET /Users/Me`) — the handover API's check that a
+    /// request comes from a device signed into this same account. A token
+    /// the server rejects answers nil; any other failure throws, so the
+    /// caller can fail closed rather than wave an unverified request through.
+    func userId(forToken token: String) async throws -> String? {
+        let probe = JellyfinService(
+            baseURL: baseURL,
+            deviceInfo: deviceInfo,
+            credentials: ServerCredentials(userId: "", token: token)
+        )
+        do {
+            return try await probe.apiClient.send(Paths.getCurrentUser).value.id
+        } catch APIError.unacceptableStatusCode(401) {
+            return nil
+        }
+    }
+
     // MARK: - Quick Connect
 
     /// Whether the server offers Quick Connect sign-in
