@@ -7,7 +7,13 @@ import XCTest
 final class HandoverHTTPServerTests: XCTestCase {
     private var server: HandoverHTTPServer?
 
+    override func setUp() {
+        super.setUp()
+        HandoverKeys.configured = TestFixtures.handoverAuthKey
+    }
+
     override func tearDown() async throws {
+        HandoverKeys.configured = nil
         server?.stop()
         server = nil
         try await super.tearDown()
@@ -85,6 +91,61 @@ final class HandoverHTTPServerTests: XCTestCase {
         )
         XCTAssertEqual(response.status, 200)
         XCTAssertEqual(try JSONDecoder().decode(HandoverSnapshot.self, from: response.body), snapshot)
+    }
+
+    func testClientSendsSealedNotPlaintextCredentials() async throws {
+        let token = "super-secret-token"
+        let port = try await startServer { request in
+            .json(Data((request.headers["authorization"] ?? "").utf8))
+        }
+        let response = try await HandoverHTTPClient.get(
+            endpoint: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!),
+            path: "/session",
+            token: token
+        )
+        let header = String(decoding: response.body, as: UTF8.self)
+        XCTAssertTrue(header.hasPrefix("MediaBrowser Enc=\""), header)
+        XCTAssertTrue(header.contains("KV=\"\(TestFixtures.handoverAuthKey.version)\""), header)
+        XCTAssertFalse(header.contains(token), "The token never travels as plaintext")
+
+        // And what the client sealed, the peer's key opens.
+        guard let presented = HandoverHTTPServer.credential(fromAuthorization: header) else {
+            return XCTFail(header)
+        }
+        XCTAssertEqual(
+            try TestFixtures.handoverAuthKey.unpack(presented.packed, claiming: presented.keyVersion).get(),
+            token
+        )
+    }
+
+    /// A refusal caused by key skew names itself, and the client reads the
+    /// answer back as a version mismatch rather than a bare 401.
+    func testRefusalReasonTravelsAsAHeader() async throws {
+        let port = try await startServer { _ in .unauthorized(reason: .unknownKeyVersion(9)) }
+        let response = try await HandoverHTTPClient.get(
+            endpoint: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!),
+            path: "/session",
+            token: "t"
+        )
+        XCTAssertEqual(response.status, 401)
+        XCTAssertEqual(response.headers["x-handover-error"], "key-version")
+        XCTAssertEqual(HandoverError.refused(response), .versionMismatch)
+    }
+
+    /// A build that holds no release key cannot speak handover at all: the
+    /// client refuses before it opens a socket.
+    func testUnkeyedBuildCannotSpeak() async throws {
+        HandoverKeys.configured = nil
+        do {
+            _ = try await HandoverHTTPClient.get(
+                endpoint: .hostPort(host: "127.0.0.1", port: 9),
+                path: "/session",
+                token: "t"
+            )
+            XCTFail("Expected a refusal to send")
+        } catch HandoverError.credentialUnavailable {
+            // Expected.
+        }
     }
 
     func testClientTimesOutAgainstASilentPeer() async throws {

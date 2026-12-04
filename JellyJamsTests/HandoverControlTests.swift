@@ -8,11 +8,17 @@ import XCTest
 final class HandoverControlTests: XCTestCase {
     private var server: HandoverHTTPServer?
 
+    override func setUp() {
+        super.setUp()
+        HandoverKeys.configured = TestFixtures.handoverAuthKey
+    }
+
     /// Names of the `UserDefaults` suites the source-side tests create,
     /// removed on the way out so a flipped preference never leaks onward.
     private var defaultsSuites: [String] = []
 
     override func tearDown() async throws {
+        HandoverKeys.configured = nil
         for suite in defaultsSuites {
             UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
         }

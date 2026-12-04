@@ -4,7 +4,13 @@ import XCTest
 
 @MainActor
 final class PlayerControllerHandoverTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        HandoverKeys.configured = TestFixtures.handoverAuthKey
+    }
+
     override func tearDown() async throws {
+        HandoverKeys.configured = nil
         URLProtocolStub.handler = nil
         try await super.tearDown()
     }

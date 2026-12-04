@@ -57,20 +57,4 @@ final class HandoverWireTests: XCTestCase {
         }
     }
 
-    func testBearerTokenParsing() {
-        XCTAssertEqual(
-            HandoverHTTPServer.bearerToken(fromAuthorization: #"MediaBrowser Token="abc123""#),
-            "abc123"
-        )
-        XCTAssertEqual(
-            HandoverHTTPServer.bearerToken(
-                fromAuthorization: #"MediaBrowser Client="JellyJams", Device="iPhone", DeviceId="d", Version="1", Token="abc123""#
-            ),
-            "abc123"
-        )
-        XCTAssertNil(HandoverHTTPServer.bearerToken(fromAuthorization: nil))
-        XCTAssertNil(HandoverHTTPServer.bearerToken(fromAuthorization: "Bearer abc123"))
-        XCTAssertNil(HandoverHTTPServer.bearerToken(fromAuthorization: "MediaBrowser Client=\"x\""))
-        XCTAssertNil(HandoverHTTPServer.bearerToken(fromAuthorization: #"MediaBrowser Token="""#))
-    }
 }

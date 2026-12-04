@@ -6,7 +6,13 @@ import XCTest
 final class RemotePlaybackMonitorTests: XCTestCase {
     private var server: HandoverHTTPServer?
 
+    override func setUp() {
+        super.setUp()
+        HandoverKeys.configured = TestFixtures.handoverAuthKey
+    }
+
     override func tearDown() async throws {
+        HandoverKeys.configured = nil
         server?.stop()
         server = nil
         URLProtocolStub.handler = nil

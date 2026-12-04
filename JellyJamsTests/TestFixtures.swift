@@ -83,6 +83,14 @@ enum TestFixtures {
         deviceOS: "macOS"
     )
 
+    /// A fixed handover key the suites install into ``HandoverKeys/configured``
+    /// so sealing and opening run identically on every machine — the test
+    /// host's Info.plist carries no release secret by design.
+    static let handoverAuthKey = HandoverAuthKey(
+        hex: "0f0e0d0c0b0a09080706050403020100000102030405060708090a0b0c0d0e0f",
+        version: 1
+    )!
+
     /// A discovered device as a browse hands one over. The endpoint is a
     /// closed local port, so a monitor's polls fail at once and harmlessly —
     /// the follow rules run their reconciliation without needing a LAN.

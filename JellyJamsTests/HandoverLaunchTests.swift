@@ -7,6 +7,16 @@ import XCTest
 /// Exercises the actual radios on the simulator's network stack.
 @MainActor
 final class HandoverLaunchTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        HandoverKeys.configured = TestFixtures.handoverAuthKey
+    }
+
+    override func tearDown() {
+        HandoverKeys.configured = nil
+        super.tearDown()
+    }
+
     func testSignedInWiringStartsBrowseAndAdvertise() async throws {
         let player = PlayerController()
         let router = PlaybackRouter(player: player)
