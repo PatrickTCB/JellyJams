@@ -249,7 +249,7 @@ final class CarPlayController: NSObject {
     }
 
     private func offerPinRemoval(_ pin: PinnedItemsStore.PinnedItem) {
-        guard let interfaceController else { return }
+        guard interfaceController != nil else { return }
         let alert = CPAlertTemplate(
             titleVariants: ["“\(pin.name)” no longer exists on your server."],
             actions: [
