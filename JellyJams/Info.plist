@@ -20,6 +20,10 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>HandoverAuthKey</key>
+	<string>$(HANDOVER_AUTH_KEY)</string>
+	<key>HandoverAuthKV</key>
+	<string>$(HANDOVER_AUTH_KV)</string>
 	<key>INIntentsSupported</key>
 	<array>
 		<string>INPlayMediaIntent</string>
