@@ -9,6 +9,7 @@ struct RootContainerView: View {
     @Environment(PlayerController.self) private var player
     @Environment(PlayerPresentation.self) private var playerPresentation
     @Environment(LibraryRouter.self) private var router
+    @Environment(HandoverService.self) private var handover
     @Environment(FavouriteStore.self) private var favourites
     #if !os(tvOS)
     @Environment(DownloadStore.self) private var downloads
@@ -33,6 +34,16 @@ struct RootContainerView: View {
                 player.savePlaybackState()
             }
             #endif
+        }
+        // Open handover only once the UI is on screen: the local-network
+        // permission a browse raises must not land during scene activation,
+        // before the first frame, or iOS stalls the launch on the launch
+        // screen. The service then waits for a few seconds of continuous
+        // foreground before browsing, so a slow cold launch (post-reboot)
+        // has fully settled first.
+        .task {
+            try? await Task.sleep(for: .milliseconds(500))
+            handover.activate()
         }
         .alert(
             "Account Error",
@@ -59,6 +70,20 @@ struct RootContainerView: View {
             Button("OK", role: .cancel) { player.dismissError() }
         } message: {
             Text(player.errorMessage ?? "")
+        }
+        // A handover failure — a takeover the source refused or never
+        // answered — is raised from the player's Move button, hosted here
+        // for the same reason as the rest: the alert outlives the affordance.
+        .alert(
+            "Handover Problem",
+            isPresented: Binding(
+                get: { handover.monitor?.errorMessage != nil },
+                set: { if !$0 { handover.monitor?.dismissError() } }
+            )
+        ) {
+            Button("OK", role: .cancel) { handover.monitor?.dismissError() }
+        } message: {
+            Text(handover.monitor?.errorMessage ?? "")
         }
         // Favourite writes are raised from rows and menus that are often on
         // their way out by the time the write fails, so the alert is hosted
@@ -146,16 +171,27 @@ struct RootContainerView: View {
         #if !os(tvOS)
         // Publish the listen for Handoff while a track is loaded. The system
         // re-runs the update right before continuation, so the payload names
-        // the current anchor — the source collection, else the track's album.
+        // the current anchor — the source collection, else the track's album —
+        // and carries this device's handover identity so the receiver can move
+        // the live session, not just open the anchor.
         .userActivity(PlaybackHandoff.activityType, isActive: player.currentItem != nil) { activity in
-            PlaybackHandoff.configure(activity, target: player.handoffTarget)
+            PlaybackHandoff.configure(activity, target: player.handoffTarget, handover: handoverPayload)
         }
-        // A continuation from another device opens the item it names. Only
-        // meaningful once signed in: the identifier resolves against this
-        // device's server, and a signed-out launch lands on the login screen.
+        // A continuation from another device first tries to adopt its live
+        // session over the LAN; failing that (different account, source gone,
+        // older build) it opens the anchored item the old way. Only meaningful
+        // once signed in: a signed-out launch lands on the login screen.
         .onContinueUserActivity(PlaybackHandoff.activityType) { activity in
-            guard session.isSignedIn, let target = PlaybackHandoff.target(from: activity) else { return }
-            router.open(target)
+            guard session.isSignedIn else { return }
+            let target = PlaybackHandoff.target(from: activity)
+            guard let payload = PlaybackHandoff.handoverPayload(from: activity) else {
+                if let target { router.open(target) }
+                return
+            }
+            Task {
+                if await handover.continueHandoff(payload) { return }
+                if let target { router.open(target) }
+            }
         }
         #endif
         #if os(tvOS)
@@ -165,4 +201,17 @@ struct RootContainerView: View {
         .siriPlaybackRequests()
         #endif
     }
+
+    #if !os(tvOS)
+    /// This device's handover identity for the published activity: the same
+    /// account+server fingerprint the handover service advertises, plus this
+    /// install's id so a receiver can pick this device out of its browse.
+    private var handoverPayload: PlaybackHandoff.HandoverPayload? {
+        guard let user = session.currentUser else { return nil }
+        return PlaybackHandoff.HandoverPayload(
+            fingerprint: HandoverIdentity.fingerprint(userId: user.id, serverURL: user.serverURL),
+            instance: session.deviceInfo.deviceId
+        )
+    }
+    #endif
 }
