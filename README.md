@@ -113,7 +113,28 @@ Find your Team ID in Xcode under *Settings → Accounts*, or at [developer.apple
 
 A free Apple ID gives you a personal team, which is enough to build and run locally.
 
-### 3. Build and run
+### 3. Set the handover key (optional)
+
+Handover — controlling or moving playback between your devices — needs a transport
+key baked into the build. If you want your build to do handover, set these before
+running `xcodegen generate`:
+
+```bash
+export HANDOVER_AUTH_KEY="$(openssl rand -hex 32)"
+export HANDOVER_AUTH_KV=1
+```
+
+Leave them unset and everything still builds and runs — the app just quietly has
+no handover (no advertising, no browsing). The tests don't need the key; they
+install their own.
+
+One catch: **every device you want talking handover must be built with the same
+key**. Generate it once and keep it around (e.g., in `~/.zshrc`) rather than
+minting a fresh one per build — devices built with different keys find each other
+but can't read each other's credentials. If you ever do rotate the key, bump
+`HANDOVER_AUTH_KV` so peers can tell the skew apart from garbage.
+
+### 4. Build and run
 
 ```bash
 open JellyJams.xcodeproj

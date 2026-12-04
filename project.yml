@@ -13,6 +13,18 @@ settings:
     SWIFT_VERSION: "6.0"
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     DEVELOPMENT_TEAM: ${DEVELOPMENT_TEAM}
+    # The handover transport key (see HandoverCrypto.swift): a build secret,
+    # read from the environment only when generating the project. You can
+    # generate your key with `openssl rand -hex 32`. Then just set them
+    # before `xcodegen generate` for anything meant to talk handover:
+    #   export HANDOVER_AUTH_KEY="some-key"
+    #   export HANDOVER_AUTH_KV=1
+    # Unset, XcodeGen leaves the placeholder text in the project, the app
+    # reads it as no key, and the handover feature stands down entirely —
+    # by design, so a source build never ships a known default key.
+    # Bump KV when the key rotates; peers report the skew.
+    HANDOVER_AUTH_KEY: ${HANDOVER_AUTH_KEY}
+    HANDOVER_AUTH_KV: ${HANDOVER_AUTH_KV}
     INFOPLIST_KEY_CFBundleDisplayName: "Jelly Jams"
     INFOPLIST_KEY_LSApplicationCategoryType: "public.app-category.music"
     SWIFT_EMIT_LOC_STRINGS: YES
