@@ -35,10 +35,8 @@ final class HandoverLaunchTests: XCTestCase {
         )
 
         handover.isForeground = true
-        // The UI-readiness gate: browsing only opens once the root view has
-        // activated the service and a few seconds of foreground have passed
-        // (the launch-screen hang fix).
-        handover.activate()
+        // Browsing only opens once the user has asked, via the handover menu.
+        handover.requestBrowsing()
         player.play([TestFixtures.item(id: "a")])
         try await Task.sleep(for: .seconds(4))
 

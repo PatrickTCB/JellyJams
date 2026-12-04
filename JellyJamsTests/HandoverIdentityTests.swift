@@ -61,20 +61,19 @@ final class HandoverIdentityTests: XCTestCase {
         XCTAssertEqual(HandoverIdentity.symbol(for: "something-else"), "recordingtape")
     }
 
-    func testMenuLabelCombinesAndTruncates() {
+    func testPickerSubtitleCombinesTitleAndArtist() {
         var device = HandoverDevice(
             id: "d", name: "14", deviceClass: "iphone",
             endpoint: .hostPort(host: "127.0.0.1", port: 9), lastActive: Date()
         )
         device.previewTitle = "Song Name"
         device.previewArtist = "Artist Name"
-        // "14 - Song Name by Artist Name" capped at the limit + ellipsis.
-        let full = "14 - Song Name by Artist Name"
-        let limit = HandoverDevicesMenu.labelCharacterLimit
-        XCTAssertEqual(HandoverDevicesMenu.label(for: device), String(full.prefix(limit)) + "…")
+        XCTAssertEqual(device.previewSubtitle, "Song Name by Artist Name")
+
+        device.previewArtist = ""
+        XCTAssertEqual(device.previewSubtitle, "Song Name")
 
         device.previewTitle = nil
-        device.previewArtist = nil
-        XCTAssertEqual(HandoverDevicesMenu.label(for: device), "14")
+        XCTAssertNil(device.previewSubtitle)
     }
 }
