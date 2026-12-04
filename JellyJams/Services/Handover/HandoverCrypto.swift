@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import OSLog
 
 /// The credential format of the handover API: the access token a device
 /// presents to another's server is sealed with AES-GCM under a key baked
@@ -39,12 +40,32 @@ struct HandoverAuthKey {
     }
 
     /// The key this build shipped with, from the Info.plist entries the
-    /// build settings substitute.
+    /// build settings substitute. A nil read logs once, naming the shape of
+    /// the problem — never the key itself — so a stood-down build says why
+    /// in the console instead of vanishing silently.
     static func fromBundle() -> HandoverAuthKey? {
         let raw = (Bundle.main.object(forInfoDictionaryKey: "HandoverAuthKey") as? String) ?? ""
         let kv = (Bundle.main.object(forInfoDictionaryKey: "HandoverAuthKV") as? String) ?? ""
-        guard let version = Int(kv) else { return nil }
-        return HandoverAuthKey(hex: raw, version: version)
+        guard let version = Int(kv) else {
+            handoverLogger.notice("Handover stands down: HandoverAuthKV is not an integer (\"\(kv, privacy: .public)\")")
+            return nil
+        }
+        if let key = HandoverAuthKey(hex: raw, version: version) { return key }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let shape: String
+        if version <= 0 {
+            shape = "the key version \(version) is not positive"
+        } else if trimmed.isEmpty {
+            shape = "the build carries no key"
+        } else if trimmed.contains("${") {
+            shape = "the build-setting placeholder was never substituted"
+        } else if trimmed.count != 64 {
+            shape = "the key is \(trimmed.count) hex characters; exactly 64 (32 bytes) is required"
+        } else {
+            shape = "the key is not hex"
+        }
+        handoverLogger.notice("Handover stands down: \(shape, privacy: .public)")
+        return nil
     }
 
     /// "base64url(nonce ‖ ciphertext ‖ tag)" — the whole sealed box in the
