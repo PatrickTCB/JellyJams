@@ -44,6 +44,7 @@ struct TrackRow: View {
 
     @Environment(SessionStore.self) private var session
     @Environment(PlayerController.self) private var player
+    @Environment(PlaybackRouter.self) private var playbackRouter
     @Environment(LibraryNavigator.self) private var navigator
     @Environment(PlaylistStore.self) private var playlistStore
     @Environment(FavouriteStore.self) private var favourites
@@ -99,14 +100,14 @@ struct TrackRow: View {
                 .tint(.red)
             }
             .swipeActions(edge: .trailing) {
-                Button { player.playNext(track) } label: { Label("Play Next", systemImage: "text.insert") }
+                Button { playbackRouter.surface.playNext([track]) } label: { Label("Play Next", systemImage: "text.insert") }
                     .tint(.accentColor)
                 if let onRemoveFromPlaylist {
                     Button(role: .destructive, action: onRemoveFromPlaylist) {
                         Label("Remove from Playlist", systemImage: "minus.circle")
                     }
                 } else {
-                    Button { player.addToQueue([track]) } label: { Label("Queue", systemImage: "text.append") }
+                    Button { playbackRouter.surface.addToQueue([track]) } label: { Label("Queue", systemImage: "text.append") }
                 }
             }
             #endif
@@ -254,8 +255,8 @@ struct TrackRow: View {
 
     @ViewBuilder private var contextMenu: some View {
         Button { onPlay() } label: { Label("Play", systemImage: "play.fill") }
-        Button { player.playNext(contextTracks) } label: { Label("Play Next", systemImage: "text.insert") }
-        Button { player.addToQueue(contextTracks) } label: { Label("Add to Queue", systemImage: "text.append") }
+        Button { playbackRouter.surface.playNext(contextTracks) } label: { Label("Play Next", systemImage: "text.insert") }
+        Button { playbackRouter.surface.addToQueue(contextTracks) } label: { Label("Add to Queue", systemImage: "text.append") }
         // Seeded by one song, so it isn't offered for a multi-row selection.
         if contextTracks.count == 1 {
             InstantMixButton(item: track)
