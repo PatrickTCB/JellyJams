@@ -35,16 +35,6 @@ struct RootContainerView: View {
             }
             #endif
         }
-        // Open handover only once the UI is on screen: the local-network
-        // permission a browse raises must not land during scene activation,
-        // before the first frame, or iOS stalls the launch on the launch
-        // screen. The service then waits for a few seconds of continuous
-        // foreground before browsing, so a slow cold launch (post-reboot)
-        // has fully settled first.
-        .task {
-            try? await Task.sleep(for: .milliseconds(500))
-            handover.activate()
-        }
         .alert(
             "Account Error",
             isPresented: Binding(
