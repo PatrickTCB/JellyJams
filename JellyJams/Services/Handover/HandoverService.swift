@@ -34,8 +34,8 @@ struct HandoverDevice: Identifiable, Equatable, Sendable {
 ///
 /// Lifecycle rules, all reconciled from observations rather than timers:
 /// - Advertise while signed in with a local session (playing *or paused*).
-/// - Browse while foregrounded and signed in — even during local playback,
-///   so the headphones menu can appear alongside AirPlay.
+/// - Browse while foregrounded and signed in, once the user has first opened
+///   the handover menu — even during local playback.
 /// - With no local session, auto-monitor the most recently active discovered
 ///   device; local playback always takes precedence and ends monitoring.
 /// - Returning to this device from the menu holds that rule off — the device
@@ -55,43 +55,33 @@ final class HandoverService {
         didSet { reconcileBrowsing() }
     }
 
-    /// Set once the root UI has appeared and settled (see
-    /// ``RootContainerView``). Browsing must not start during scene
-    /// activation: on iOS the local-network permission flow raised before
-    /// the first frame stalls the launch on the launch screen — the
-    /// simulator has no such flow, so only a device shows it.
-    private(set) var isActivated = false
+    /// Set the first time the user opens the handover menu. Nothing touches
+    /// the local network before then, so the permission prompt only ever
+    /// lands in answer to a tap — never during launch, where on slow devices
+    /// it stalled the launch screen. Once set, browsing follows the
+    /// foreground for the rest of the process.
+    private(set) var isBrowsingRequested = false
 
-    /// Opens the handover feature for browsing once the UI is on screen.
-    /// Browsing itself waits for a few seconds of continuous foreground
-    /// (see ``scheduleBrowseStart()``): on a cold launch — especially after
-    /// a reboot — the launch transition can still be in progress when the
-    /// root view appears, and starting the browse inside that window
-    /// stalls the launch on the launch screen.
-    func activate() {
-        guard !isActivated else { return }
-        isActivated = true
-        scheduleBrowseStart()
+    /// The user opened the handover menu: start browsing (raising the
+    /// local-network prompt on first use).
+    func requestBrowsing() {
+        guard !isBrowsingRequested else { return }
+        isBrowsingRequested = true
+        reconcileBrowsing()
     }
 
-    /// Starts browsing right away, skipping the settle delay. For a direct
-    /// user action — opening the handover menu — where the UI is already up
-    /// and in the foreground, so the local-network prompt can safely land.
-    func browseNow() {
-        browseStartTask?.cancel()
-        isActivated = true
-        isForeground = true
-    }
-
-    @ObservationIgnored private var browseStartTask: Task<Void, Never>?
-
-    private func scheduleBrowseStart() {
-        browseStartTask?.cancel()
-        browseStartTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(3))
-            guard let self, !Task.isCancelled, self.isForeground else { return }
-            self.reconcileBrowsing()
-        }
+    /// Pull to refresh: drop the running browse and start a fresh one, then
+    /// give it a moment to answer so the refresh control has something to
+    /// wait on. The device list is kept until the new browse reports, so a
+    /// monitored session is not ended by the restart.
+    func refreshDevices() async {
+        isBrowsingRequested = true
+        browser?.cancel()
+        browser = nil
+        previewTask?.cancel()
+        previewTask = nil
+        reconcileBrowsing()
+        try? await Task.sleep(for: .seconds(2))
     }
 
     @ObservationIgnored private weak var player: PlayerController?
@@ -228,7 +218,7 @@ final class HandoverService {
         // The continuation arrives as the app foregrounds; make sure the
         // browse is running so the source can be found.
         isForeground = true
-        activate()
+        requestBrowsing()
         guard let device = await waitForDevice(instanceId: payload.instance, timeout: 8) else { return false }
         do {
             let response = try await HandoverHTTPClient.post(
@@ -376,7 +366,7 @@ final class HandoverService {
     private func reconcileBrowsing() {
         // The same stand-down as advertising, at the other radio: no key,
         // no browsing, so unkeyed builds never even list each other.
-        let shouldBrowse = isActivated && isForeground && client != nil && HandoverKeys.configured != nil
+        let shouldBrowse = isBrowsingRequested && isForeground && client != nil && HandoverKeys.configured != nil
         if shouldBrowse {
             guard browser == nil else { return }
             let browser = NWBrowser(
@@ -390,7 +380,6 @@ final class HandoverService {
             self.browser = browser
             startPreviewPolling()
         } else {
-            browseStartTask?.cancel()
             browser?.cancel()
             browser = nil
             previewTask?.cancel()
