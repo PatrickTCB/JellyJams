@@ -1,19 +1,24 @@
 #if !os(tvOS)
 import Foundation
 
-/// The Handoff contract for "continue this listen on another device".
+/// The Handoff contract for "move this listen to another device".
 ///
-/// While music plays, the app publishes an ``NSUserActivity`` naming the
-/// library item the listen is anchored on — the album, artist or playlist
-/// playback started from, or the current track's album when it began anywhere
-/// else (Instant Mix, Text to Tunes, a song row, Siri). Another device signed
-/// into the same account sees the Now Playing card; tapping it hands the
-/// activity here, and the app opens that item rather than just launching.
+/// While music plays, the app publishes an ``NSUserActivity`` carrying its
+/// handover identity — the account+server fingerprint and this install's id.
+/// Another device signed into the same account sees the Now Playing card;
+/// tapping it delivers the activity here, and this device finds the source
+/// on the LAN and adopts its live session over `POST /takeover`.
 ///
-/// Only the identifier travels: the receiving device resolves the item against
-/// its own signed-in server, the way every pushed stub does (see
-/// ``BaseItemDto/albumNavigationItem``). tvOS has no Handoff, so none of this
-/// is compiled there.
+/// The activity also names the library item the listen is anchored on — the
+/// album, artist or playlist playback started from, or the current track's
+/// album when it began anywhere else (Instant Mix, Text to Tunes, a song
+/// row, Siri). Current builds carry it for the card's title and so an
+/// *older* receiver still opens the item the way it used to; a modern
+/// receiver never reads it — if the takeover fails the app simply opened,
+/// and that's that. Only identifiers travel: the adopting device resolves
+/// the session against its own signed-in server, the way every pushed stub
+/// does (see ``BaseItemDto/albumNavigationItem``). tvOS has no Handoff, so
+/// none of this is compiled there.
 enum PlaybackHandoff {
     /// The activity type advertised in `NSUserActivityTypes` and matched by
     /// `onContinueUserActivity`.
@@ -73,27 +78,15 @@ enum PlaybackHandoff {
         activity.userInfo = info
     }
 
-    /// The source identity a delivered activity carries, or nil when it predates
-    /// handover (or came from a build without it) — the caller then opens the
-    /// anchored item the old way.
+    /// The source identity a delivered activity carries, or nil when it
+    /// predates handover (or came from a build without it) — no takeover is
+    /// possible from such an activity, so the app just opens where it opens.
     static func handoverPayload(from activity: NSUserActivity) -> HandoverPayload? {
         guard let info = activity.userInfo,
               let fingerprint = info[fingerprintKey] as? String, !fingerprint.isEmpty,
               let instance = info[instanceKey] as? String, !instance.isEmpty
         else { return nil }
         return HandoverPayload(fingerprint: fingerprint, instance: instance)
-    }
-
-    /// The item a delivered activity names, reconstructed as a pushable stub,
-    /// or nil when the payload is missing or unreadable.
-    static func target(from activity: NSUserActivity) -> BaseItemDto? {
-        guard let info = activity.userInfo,
-              let id = info[itemIDKey] as? String, !id.isEmpty,
-              let rawType = info[itemTypeKey] as? String,
-              let type = ItemType(rawValue: rawType),
-              navigableTypes.contains(type)
-        else { return nil }
-        return BaseItemDto(id: id, name: info[itemNameKey] as? String, type: type)
     }
 }
 #endif

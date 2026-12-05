@@ -8,7 +8,6 @@ struct RootContainerView: View {
     @Environment(SessionStore.self) private var session
     @Environment(PlayerController.self) private var player
     @Environment(PlayerPresentation.self) private var playerPresentation
-    @Environment(LibraryRouter.self) private var router
     @Environment(HandoverService.self) private var handover
     @Environment(FavouriteStore.self) private var favourites
     #if !os(tvOS)
@@ -167,21 +166,15 @@ struct RootContainerView: View {
         .userActivity(PlaybackHandoff.activityType, isActive: player.currentItem != nil) { activity in
             PlaybackHandoff.configure(activity, target: player.handoffTarget, handover: handoverPayload)
         }
-        // A continuation from another device first tries to adopt its live
-        // session over the LAN; failing that (different account, source gone,
-        // older build) it opens the anchored item the old way. Only meaningful
-        // once signed in: a signed-out launch lands on the login screen.
+        // A continuation from another device is a request to move the live
+        // session here: the handover service finds the source on the LAN and
+        // adopts its listen over `POST /takeover`, waiting for the session
+        // restore when the tap launched the app. There is no navigation
+        // either way — if the takeover fails, the app simply opened on
+        // HomeView, and that's that.
         .onContinueUserActivity(PlaybackHandoff.activityType) { activity in
-            guard session.isSignedIn else { return }
-            let target = PlaybackHandoff.target(from: activity)
-            guard let payload = PlaybackHandoff.handoverPayload(from: activity) else {
-                if let target { router.open(target) }
-                return
-            }
-            Task {
-                if await handover.continueHandoff(payload) { return }
-                if let target { router.open(target) }
-            }
+            guard let payload = PlaybackHandoff.handoverPayload(from: activity) else { return }
+            handover.receiveHandoff(payload)
         }
         #endif
         #if os(tvOS)

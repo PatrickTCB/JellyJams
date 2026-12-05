@@ -118,6 +118,61 @@ final class HandoverService {
     /// Exposed for the views and tests; only the reconciler reads it.
     private(set) var staysLocal = false
 
+    #if !os(tvOS)
+    /// A Handoff continuation waiting for this device's sign-in wiring: the
+    /// source's identity, and the moment it stops being worth adopting.
+    private struct PendingHandoff {
+        let payload: PlaybackHandoff.HandoverPayload
+        let expires: Date
+    }
+
+    /// How long a continuation waits for the session restore to land before
+    /// it goes stale. Long enough for a cold launch's keychain read, short
+    /// enough that a handoff tapped at a login screen is not resurrected
+    /// minutes later, when the user signed in for its own sake.
+    private static let handoffWindow: TimeInterval = 15
+
+    /// The continuation waiting for this device to be able to act on it.
+    private var pendingHandoff: PendingHandoff?
+
+    /// A Handoff continuation awaiting sign-in, cleared once attempted.
+    /// Exposed for the tests.
+    var isAwaitingHandoff: Bool { pendingHandoff != nil }
+
+    /// The handoff icon was tapped on the source device: grab this device
+    /// and adopt the live session. A continuation can arrive before the
+    /// session restore has wired up the client — a cold launch from the
+    /// macOS Dock or the iOS app switcher is exactly this — so the payload
+    /// waits for ``configure(client:user:deviceInfo:)`` rather than being
+    /// dropped. On success the listen lands here and plays; on any failure
+    /// nothing further happens: the app simply opened on HomeView, and
+    /// that's that. `window` is how long the wait may run, shortened only
+    /// by the staleness test.
+    func receiveHandoff(_ payload: PlaybackHandoff.HandoverPayload, window: TimeInterval? = nil) {
+        pendingHandoff = PendingHandoff(
+            payload: payload,
+            expires: Date().addingTimeInterval(window ?? Self.handoffWindow)
+        )
+        attemptPendingHandoff()
+    }
+
+    /// Adopts a handoff that waited for the sign-in wiring, if one is
+    /// pending and still fresh. An expired payload is dropped here rather
+    /// than attempted: sign-in minutes after the tap is its own story.
+    private func attemptPendingHandoff() {
+        guard let pending = pendingHandoff else { return }
+        guard Date() < pending.expires else {
+            pendingHandoff = nil
+            return
+        }
+        // Awaiting wiring, not awaiting a failure: a signed-out device keeps
+        // the payload until the next sign-in transition re-runs this.
+        guard client != nil else { return }
+        pendingHandoff = nil
+        Task { await continueHandoff(pending.payload) }
+    }
+    #endif
+
     init(router: PlaybackRouter) {
         self.router = router
     }
@@ -165,6 +220,12 @@ final class HandoverService {
         staysLocal = false
         reconcileAdvertising()
         reconcileBrowsing()
+        #if !os(tvOS)
+        // A Handoff continuation may have landed before this wiring did —
+        // a cold launch hands the activity over while the session restore
+        // is still running. Adopt it now the client and identity are here.
+        attemptPendingHandoff()
+        #endif
     }
 
     // MARK: - Monitoring
@@ -216,16 +277,24 @@ final class HandoverService {
 
     #if !os(tvOS)
     /// A Handoff continuation naming a source device: find it on the LAN and
-    /// adopt its live listen. Returns false when the source is a different
-    /// account, cannot be found in time, or refuses the takeover — the caller
-    /// then falls back to opening the activity's anchored item.
+    /// adopt its live listen with `POST /takeover`. Returns false when the
+    /// source is a different account, this build cannot seal a credential,
+    /// the source cannot be found in time, or the takeover fails — there is
+    /// no further fallback, so the app simply stays where it opened.
     func continueHandoff(_ payload: PlaybackHandoff.HandoverPayload) async -> Bool {
         guard let fingerprint, payload.fingerprint == fingerprint,
-              let client, let token = client.credentials?.token, let player else { return false }
+              let client, let token = client.credentials?.token, let player,
+              HandoverKeys.configured != nil
+        else { return false }
         // The continuation arrives as the app foregrounds; make sure the
-        // browse is running so the source can be found.
+        // browse is running so the source can be found. Ask first, and set
+        // the foreground flag second: a foreground reconcile with browsing
+        // not yet asked stands its radios down — and clears the devices the
+        // source is waiting among. The explicit reconcile covers the warm
+        // path, where the flag was already set so its observer never runs.
+        isBrowsingRequested = true
         isForeground = true
-        requestBrowsing()
+        reconcileBrowsing()
         guard let device = await waitForDevice(instanceId: payload.instance, timeout: 8) else { return false }
         do {
             let response = try await HandoverHTTPClient.post(
