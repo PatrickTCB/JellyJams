@@ -1,3 +1,4 @@
+import Network
 import XCTest
 @testable import JellyJams
 
@@ -39,6 +40,64 @@ final class HandoverLaunchTests: XCTestCase {
         handover.requestBrowsing()
         player.play([TestFixtures.item(id: "a")])
         try await Task.sleep(for: .seconds(4))
+
+        handover.isForeground = false
+        player.clearQueue()
+        handover.endMonitoring()
+        try await Task.sleep(for: .milliseconds(200))
+    }
+
+    /// The advertisement must come back after the listener dies while the
+    /// app is away. iOS fails (or silently unregisters) a suspended app's
+    /// `NWListener`; the service used to keep the dead wrapper forever —
+    /// refreshing a nil listener's service is a no-op — so the device
+    /// vanished from every peer's browse until a force quit. Returning to
+    /// the foreground must re-advertise, with no player state change to
+    /// trigger it: the user paused, left, and came back.
+    func testAdvertisingRecoversAfterTheListenerDies() async throws {
+        let player = PlayerController()
+        let router = PlaybackRouter(player: player)
+        let handover = HandoverService(router: router)
+        handover.configure(player: player, downloads: DownloadStore(), preferences: PreferencesStore())
+        player.configure(client: TestFixtures.offlineClient())
+        handover.configure(
+            client: TestFixtures.offlineClient(),
+            user: SessionStore.StoredUser(
+                id: "user-id",
+                name: "Tester",
+                serverURL: URL(string: "http://127.0.0.1:9")!,
+                serverName: nil
+            ),
+            deviceInfo: TestFixtures.deviceInfo
+        )
+        player.play([TestFixtures.item(id: "a")])
+        let started = await awaitEventually { handover.server?.port != nil }
+        XCTAssertTrue(started, "The advertisement must come up with a local listen")
+        let dead = try XCTUnwrap(handover.server)
+
+        // The listener dies the way the `.failed` path leaves it: stopped,
+        // wrapper kept.
+        dead.stop()
+        let died = await awaitEventually { !dead.isAlive }
+        XCTAssertTrue(died)
+
+        // The user returns to the app; nothing about the player changed.
+        handover.isForeground = false
+        handover.isForeground = true
+
+        let recovered = await awaitEventually {
+            guard let server = handover.server, server !== dead, let port = server.port else { return false }
+            // Any answered request proves the listener is live. Without an
+            // Authorization header the server answers 401 before touching the
+            // auth probe — so this measures the listener, not the (offline)
+            // verifying server.
+            var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/session")!)
+            request.timeoutInterval = 2
+            guard let (_, response) = try? await URLSession.shared.data(for: request),
+                  let http = response as? HTTPURLResponse else { return false }
+            return http.statusCode > 0
+        }
+        XCTAssertTrue(recovered, "Returning to the foreground must re-advertise after the listener died")
 
         handover.isForeground = false
         player.clearQueue()

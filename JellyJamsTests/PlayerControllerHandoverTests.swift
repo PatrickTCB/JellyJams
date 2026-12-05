@@ -1,3 +1,4 @@
+import AVFoundation
 import Network
 import XCTest
 @testable import JellyJams
@@ -114,6 +115,420 @@ final class PlayerControllerHandoverTests: XCTestCase {
 
         await player.takeOver(TestFixtures.handoverSnapshot(queueIDs: ["a"], isPlaying: true))
         XCTAssertTrue(player.isPlaying)
+    }
+
+    /// The takeover must resume the *audio*, not just the scrubber. With a
+    /// real playable file behind the track, the AVPlayer's own position after
+    /// the takeover is the handover position. Asserting only `clock.currentTime`
+    /// (as the adoption test above does) passes even when the seek never
+    /// reaches the player — the scrubber right, the song audible from the top.
+    func testTakeoverResumesTheAudioItselfNotJustTheScrubber() async throws {
+        // A playable minute of silence, delivered as a download so the
+        // takeover plays an actual file rather than a stubbed URL.
+        let wav = Self.silentWAV(seconds: 60)
+        URLProtocolStub.handler = { request in
+            (try emptyResponse(for: request, statusCode: 200), wav)
+        }
+        let directory = FileManager.default.temporaryDirectory
+            .appending(path: "HandoverAudioTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [URLProtocolStub.self]
+        let store = DownloadStore(directory: directory, session: URLSession(configuration: configuration))
+        store.configure(client: TestFixtures.stubbedClient())
+        store.download(BaseItemDto(container: "wav", id: "a", name: "a", type: .audio))
+        let downloaded = await awaitEventually(timeout: 10) {
+            store.isDownloaded(TestFixtures.item(id: "a"))
+        }
+        XCTAssertTrue(downloaded, "The playable file must land before the takeover")
+
+        URLProtocolStub.handler = { request in
+            (try emptyResponse(for: request, statusCode: 200), itemsPayload([(id: "a", type: "Audio")]))
+        }
+        let player = PlayerController()
+        player.configure(client: TestFixtures.stubbedClient())
+        player.configure(downloads: store)
+        defer { player.clearQueue() }
+
+        await player.takeOver(TestFixtures.handoverSnapshot(
+            queueIDs: ["a"],
+            currentIndex: 0,
+            currentTime: 20,
+            isPlaying: true,
+            duration: 60
+        ))
+
+        // Let the item become ready and play a little; the precise snapshot
+        // reads the AVPlayer itself, not the clock.
+        try await Task.sleep(for: .seconds(2))
+        // Evidence of live playback, so a failed load cannot pass via the
+        // precise snapshot's clock fallback: the observer must have picked up
+        // the file's real duration, and the playhead must have moved on.
+        XCTAssertEqual(player.clock.duration, 60, accuracy: 1, "The item must actually load and play")
+        let precise = try XCTUnwrap(player.handoverSnapshot(precise: true)).currentTime
+        XCTAssertGreaterThan(precise, 20.5, "The audio itself must resume at the handover position, not from the top")
+        XCTAssertEqual(precise, 21, accuracy: 1.5, "The audio itself must resume at the handover position, not from the top")
+    }
+
+    /// The same takeover against a *remote* stream: the WAV rides real HTTP
+    /// with Range support, the shape of a Jellyfin static stream, so the
+    /// `AVPlayerItem` is a remote asset — not ready at the moment the
+    /// takeover seek fires, unlike a local file.
+    func testTakeoverResumesTheAudioOfARemoteStream() async throws {
+        let wav = Self.silentWAV(seconds: 60)
+        let (listener, port) = try await startAudioServer(file: wav, delay: 0.5)
+        defer { listener.cancel() }
+
+        let client = JellyfinService(
+            baseURL: URL(string: "http://127.0.0.1:\(port)")!,
+            deviceInfo: TestFixtures.deviceInfo,
+            credentials: ServerCredentials(userId: "user-id", token: "token")
+        )
+        let player = PlayerController()
+        player.configure(client: client)
+        defer { player.clearQueue() }
+
+        await player.takeOver(TestFixtures.handoverSnapshot(
+            queueIDs: ["a"],
+            currentIndex: 0,
+            currentTime: 20,
+            isPlaying: true,
+            duration: 60
+        ))
+
+        // Let the remote item become ready and play a little; the precise
+        // snapshot reads the AVPlayer itself, not the clock.
+        try await Task.sleep(for: .seconds(3))
+        // Evidence of live playback, so a failed load cannot pass via the
+        // precise snapshot's clock fallback.
+        XCTAssertEqual(player.clock.duration, 60, accuracy: 1, "The item must actually load and play")
+        let precise = try XCTUnwrap(player.handoverSnapshot(precise: true)).currentTime
+        XCTAssertGreaterThan(precise, 20.5, "The audio itself must resume at the handover position, not from the top")
+        XCTAssertEqual(precise, 23, accuracy: 2, "The audio itself must resume at the handover position, not from the top")
+    }
+
+    /// The whole handover flow, not just the player's adoption: a source
+    /// playing a real file and advertising its session, a destination
+    /// monitoring it, and "Move playback session here" over real HTTP —
+    /// then the jump back. After each jump the destination's *audio* must
+    /// continue from the source's exact handover position, and its scrubber
+    /// must agree with the audio. This is the user's report: jumps leaving
+    /// the audio ~20s behind the scrubber.
+    func testMovePlaybackHereAndBackKeepsAudioAndScrubberTogether() async throws {
+        let wav = Self.silentWAV(seconds: 120)
+        let (listener, port) = try await startAudioServer(file: wav, delay: 0.2)
+        defer { listener.cancel() }
+        let client = JellyfinService(
+            baseURL: URL(string: "http://127.0.0.1:\(port)")!,
+            deviceInfo: TestFixtures.deviceInfo,
+            credentials: ServerCredentials(userId: "user-id", token: "token")
+        )
+        let user = SessionStore.StoredUser(
+            id: "user-id",
+            name: "Tester",
+            serverURL: URL(string: "http://127.0.0.1:\(port)")!,
+            serverName: nil
+        )
+
+        // Source: playing the track, advertising its session.
+        let source = PlayerController()
+        source.configure(client: client)
+        let sourceHandover = HandoverService(router: PlaybackRouter(player: source))
+        sourceHandover.configure(player: source, downloads: DownloadStore(), preferences: PreferencesStore())
+        sourceHandover.configure(client: client, user: user, deviceInfo: TestFixtures.deviceInfo)
+        // Let the service's observation tasks register before the state they
+        // follow changes — in the app they wire at launch, long before play.
+        try await Task.sleep(for: .milliseconds(100))
+        source.play([TestFixtures.item(id: "a")])
+        let sourceUp = await awaitEventually { sourceHandover.server?.port != nil }
+        XCTAssertTrue(sourceUp)
+        try await Task.sleep(for: .seconds(3))
+
+        // Destination: idle, monitoring the source over loopback.
+        let destination = PlayerController()
+        destination.configure(client: client)
+        let destinationHandover = HandoverService(router: PlaybackRouter(player: destination))
+        destinationHandover.configure(player: destination, downloads: DownloadStore(), preferences: PreferencesStore())
+        destinationHandover.configure(client: client, user: user, deviceInfo: TestFixtures.deviceInfo)
+        try await Task.sleep(for: .milliseconds(100))
+        let sourceDevice = HandoverDevice(
+            id: "source-instance",
+            name: "Source",
+            deviceClass: "macbook",
+            endpoint: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: try XCTUnwrap(sourceHandover.server?.port))!),
+            lastActive: Date()
+        )
+        // The browse's answer, driven directly: a selected device must be a
+        // discovered one, or the reconciler ends the monitor as "gone away".
+        destinationHandover.publish(discovered: [sourceDevice])
+        destinationHandover.select(sourceDevice)
+        let monitoring = await awaitEventually { destinationHandover.monitor?.currentItem != nil }
+        XCTAssertTrue(monitoring, "The monitor must resolve the source's queue")
+
+        // Jump 1: source → destination.
+        let before1 = try XCTUnwrap(source.handoverSnapshot(precise: true)).currentTime
+        let mark1 = Date()
+        destinationHandover.movePlaybackHere()
+        let landed1 = await awaitEventually(timeout: 10) {
+            destination.isPlaying && destinationHandover.monitor == nil
+        }
+        XCTAssertTrue(landed1, "The takeover must land and play")
+        try await Task.sleep(for: .seconds(2))
+        let precise1 = try XCTUnwrap(destination.handoverSnapshot(precise: true)).currentTime
+        XCTAssertEqual(precise1, before1 + Date().timeIntervalSince(mark1), accuracy: 2,
+                       "Jump 1: the audio must continue from the handover point")
+        XCTAssertEqual(destination.clock.currentTime, precise1, accuracy: 1,
+                       "Jump 1: the scrubber must agree with the audio")
+        XCTAssertFalse(source.isPlaying, "The source must pause on handover")
+
+        // Jump 2: destination → source, the same flow in reverse.
+        let destinationUp = await awaitEventually { destinationHandover.server?.port != nil }
+        XCTAssertTrue(destinationUp)
+        let destinationDevice = HandoverDevice(
+            id: "destination-instance",
+            name: "Destination",
+            deviceClass: "iphone",
+            endpoint: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: try XCTUnwrap(destinationHandover.server?.port))!),
+            lastActive: Date()
+        )
+        sourceHandover.publish(discovered: [destinationDevice])
+        sourceHandover.select(destinationDevice)
+        let monitoringBack = await awaitEventually(timeout: 12) { sourceHandover.monitor?.currentItem != nil }
+        XCTAssertTrue(monitoringBack)
+        let before2 = try XCTUnwrap(destination.handoverSnapshot(precise: true)).currentTime
+        let mark2 = Date()
+        sourceHandover.movePlaybackHere()
+        let landed2 = await awaitEventually(timeout: 10) {
+            source.isPlaying && sourceHandover.monitor == nil
+        }
+        XCTAssertTrue(landed2, "The jump back must land and play")
+        try await Task.sleep(for: .seconds(2))
+        let precise2 = try XCTUnwrap(source.handoverSnapshot(precise: true)).currentTime
+        XCTAssertEqual(precise2, before2 + Date().timeIntervalSince(mark2), accuracy: 2,
+                       "Jump 2: the audio must continue from the handover point")
+        XCTAssertEqual(source.clock.currentTime, precise2, accuracy: 1,
+                       "Jump 2: the scrubber must agree with the audio")
+        XCTAssertFalse(destination.isPlaying, "The destination must pause on handing back")
+
+        sourceHandover.isForeground = false
+        destinationHandover.isForeground = false
+        source.clearQueue()
+        destination.clearQueue()
+        sourceHandover.endMonitoring()
+        destinationHandover.endMonitoring()
+        try await Task.sleep(for: .milliseconds(200))
+    }
+
+    /// [DEBUG-r7k2] Throwaway probe: what a Range-ignoring server does to the
+    /// takeover — timeline vs clock vs the byte ranges actually requested.
+    func testDebugRangeIgnoringProbe() async throws {
+        let wav = Self.silentWAV(seconds: 60)
+        final class Log: @unchecked Sendable {
+            let lock = NSLock()
+            var lines: [String] = []
+            func add(_ line: String) { lock.lock(); lines.append(line); lock.unlock() }
+        }
+        let log = Log()
+        let (listener, port) = try await startAudioServer(file: wav, ignoresRange: true) { text in
+            let first = text.components(separatedBy: "\r\n").first ?? ""
+            let range = text.components(separatedBy: "\r\n").first { $0.lowercased().hasPrefix("range:") } ?? "no-range"
+            log.add("\(first) | \(range)")
+        }
+        defer { listener.cancel() }
+        let client = JellyfinService(
+            baseURL: URL(string: "http://127.0.0.1:\(port)")!,
+            deviceInfo: TestFixtures.deviceInfo,
+            credentials: ServerCredentials(userId: "user-id", token: "token")
+        )
+        let player = PlayerController()
+        player.configure(client: client)
+        defer { player.clearQueue() }
+        await player.takeOver(TestFixtures.handoverSnapshot(
+            queueIDs: ["a"], currentIndex: 0, currentTime: 20, isPlaying: true, duration: 60
+        ))
+        try await Task.sleep(for: .seconds(3))
+        let precise = player.handoverSnapshot(precise: true)?.currentTime ?? -1
+        print("[DEBUG-r7k2] precise=\(precise) clock=\(player.clock.currentTime) duration=\(player.clock.duration)")
+        for line in log.lines { print("[DEBUG-r7k2] \(line)") }
+    }
+
+    /// [DEBUG-m3x9] Throwaway probe: compressed audio (M4A/AAC) instead of
+    /// WAV, and a destination already playing when the takeover lands.
+    func testDebugCompressedAudioAndBusyDestinationProbe() async throws {
+        // A real minute of AAC silence, written by AVAudioFile.
+        let m4aURL = FileManager.default.temporaryDirectory.appending(path: "probe-\(UUID().uuidString).m4a")
+        defer { try? FileManager.default.removeItem(at: m4aURL) }
+        let settings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatMPEG4AAC,
+            AVSampleRateKey: 44100,
+            AVNumberOfChannelsKey: 1,
+            AVEncoderBitRateKey: 64000,
+        ]
+        var writer: AVAudioFile? = try AVAudioFile(forWriting: m4aURL, settings: settings)
+        let buffer = AVAudioPCMBuffer(pcmFormat: writer!.processingFormat, frameCapacity: 44100)!
+        buffer.frameLength = 44100
+        for _ in 0 ..< 60 { try writer!.write(from: buffer) }
+        // The moov atom is written on close — release the writer so the file
+        // is complete before its bytes are read.
+        writer = nil
+        let m4a = try Data(contentsOf: m4aURL)
+
+        let (listener, port) = try await startAudioServer(file: m4a, contentType: "audio/mp4") { text in
+            let first = text.components(separatedBy: "\r\n").first ?? ""
+            let range = text.components(separatedBy: "\r\n").first { $0.lowercased().hasPrefix("range:") } ?? "no-range"
+            print("[DEBUG-m3x9] server saw: \(first) | \(range)")
+        }
+        defer { listener.cancel() }
+        let client = JellyfinService(
+            baseURL: URL(string: "http://127.0.0.1:\(port)")!,
+            deviceInfo: TestFixtures.deviceInfo,
+            credentials: ServerCredentials(userId: "user-id", token: "token")
+        )
+        let player = PlayerController()
+        player.configure(client: client)
+        defer { player.clearQueue() }
+
+        // The destination is already playing the same track when the
+        // takeover lands — a Handoff-style arrival over a live listen.
+        player.play([TestFixtures.item(id: "a")])
+        for i in 1 ... 3 {
+            try await Task.sleep(for: .seconds(1))
+            print("[DEBUG-m3x9] pre-takeover t=\(i): precise=\(player.handoverSnapshot(precise: true)?.currentTime ?? -1) clock=\(player.clock.currentTime) duration=\(player.clock.duration) isPlaying=\(player.isPlaying) error=\(player.errorMessage ?? "nil")")
+        }
+
+        await player.takeOver(TestFixtures.handoverSnapshot(
+            queueIDs: ["a"], currentIndex: 0, currentTime: 20, isPlaying: true, duration: 60
+        ))
+        for i in 1 ... 3 {
+            try await Task.sleep(for: .seconds(1))
+            print("[DEBUG-m3x9] post-takeover t=\(i): precise=\(player.handoverSnapshot(precise: true)?.currentTime ?? -1) clock=\(player.clock.currentTime) duration=\(player.clock.duration) isPlaying=\(player.isPlaying) error=\(player.errorMessage ?? "nil")")
+        }
+    }
+
+    /// The takeover against a real FLAC stream — the format the handover
+    /// offset was reported on. FLAC carries no seek table, so a remote seek
+    /// relies on byte-offset estimation; this locks down that the audio
+    /// resumes at the handover position and the scrubber agrees with it.
+    func testTakeoverResumesTheAudioOfAFLACStream() async throws {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "handover-noise-60s", withExtension: "flac"))
+        let flac = try Data(contentsOf: url)
+        let (listener, port) = try await startAudioServer(file: flac, delay: 0.5, contentType: "audio/flac")
+        defer { listener.cancel() }
+        let client = JellyfinService(
+            baseURL: URL(string: "http://127.0.0.1:\(port)")!,
+            deviceInfo: TestFixtures.deviceInfo,
+            credentials: ServerCredentials(userId: "user-id", token: "token")
+        )
+        let player = PlayerController()
+        player.configure(client: client)
+        defer { player.clearQueue() }
+
+        let mark = Date()
+        await player.takeOver(TestFixtures.handoverSnapshot(
+            queueIDs: ["a"], currentIndex: 0, currentTime: 30, isPlaying: true, duration: 60
+        ))
+        // Let the remote item become ready and play a little.
+        try await Task.sleep(for: .seconds(3))
+        XCTAssertEqual(player.clock.duration, 60, accuracy: 1, "The FLAC item must actually load and play")
+        let precise = try XCTUnwrap(player.handoverSnapshot(precise: true)).currentTime
+        XCTAssertGreaterThan(precise, 30.5, "The audio must resume at the handover position, not from the top")
+        XCTAssertEqual(precise, 30 + Date().timeIntervalSince(mark), accuracy: 2)
+        XCTAssertEqual(player.clock.currentTime, precise, accuracy: 1, "The scrubber must agree with the audio")
+    }
+
+    /// One loopback HTTP server for the remote-stream takeover: `/Audio/…`
+    /// answers the WAV with Range support (206), item lookups answer the
+    /// items payload, and everything else (playback reporting) answers `{}`.
+    private func startAudioServer(file: Data, delay: TimeInterval = 0, ignoresRange: Bool = false, contentType: String = "audio/wav", onRequest: (@Sendable (String) -> Void)? = nil) async throws -> (NWListener, UInt16) {
+        let listener = try NWListener(using: .tcp)
+        let ready = XCTestExpectation(description: "audio server ready")
+        listener.stateUpdateHandler = { state in
+            if state == .ready { ready.fulfill() }
+        }
+        listener.newConnectionHandler = { connection in
+            let queue = DispatchQueue(label: "handover.tests.audio.conn")
+            final class Buffer: @unchecked Sendable { var data = Data() }
+            let buffer = Buffer()
+            connection.start(queue: queue)
+            func receive() {
+                connection.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { data, _, isComplete, error in
+                    queue.async {
+                        if let data { buffer.data.append(data) }
+                        let text = String(decoding: buffer.data, as: UTF8.self)
+                        if text.contains("\r\n\r\n") {
+                            onRequest?(text)
+                            let response = Self.httpResponse(for: text, file: file, ignoresRange: ignoresRange, contentType: contentType)
+                            queue.asyncAfter(deadline: .now() + delay) {
+                                connection.send(content: response, completion: .contentProcessed { _ in
+                                    connection.cancel()
+                                })
+                            }
+                        } else if isComplete || error != nil {
+                            connection.cancel()
+                        } else {
+                            receive()
+                        }
+                    }
+                }
+            }
+            receive()
+        }
+        listener.start(queue: .global())
+        await fulfillment(of: [ready], timeout: 5)
+        return (listener, listener.port!.rawValue)
+    }
+
+    nonisolated private static func httpResponse(for request: String, file: Data, ignoresRange: Bool = false, contentType: String = "audio/wav") -> Data {
+        let lines = request.components(separatedBy: "\r\n")
+        let path = (lines.first ?? "").split(separator: " ").dropFirst().first.map(String.init) ?? ""
+        guard path.hasPrefix("/Audio") else {
+            let body: String
+            if path.contains("/Items") {
+                body = String(decoding: itemsPayload([(id: "a", type: "Audio")]), as: UTF8.self)
+            } else if path.contains("/Users/Me") {
+                // The handover API verifies the presented token against the
+                // signed-in server; the loopback server answers as the account.
+                body = #"{"Id":"user-id"}"#
+            } else {
+                body = "{}"
+            }
+            return Data("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)".utf8)
+        }
+        var start = 0
+        var end = file.count - 1
+        var status = "200 OK"
+        var contentRange = ""
+        if !ignoresRange, let rangeLine = lines.first(where: { $0.lowercased().hasPrefix("range:") }),
+           let spec = rangeLine.split(separator: ":", maxSplits: 1).last?.trimmingCharacters(in: .whitespaces),
+           spec.hasPrefix("bytes=") {
+            let parts = spec.dropFirst(6).split(separator: "-", maxSplits: 1)
+            if let first = parts.first, let requested = Int(first) { start = requested }
+            if parts.count > 1, let requested = Int(parts[1]) { end = requested }
+            start = max(0, min(start, file.count - 1))
+            end = max(start, min(end, file.count - 1))
+            status = "206 Partial Content"
+            contentRange = "Content-Range: bytes \(start)-\(end)/\(file.count)\r\n"
+        }
+        let chunk = file[start ... end]
+        let head = "HTTP/1.1 \(status)\r\nContent-Type: \(contentType)\r\nAccept-Ranges: bytes\r\n\(contentRange)Content-Length: \(chunk.count)\r\nConnection: close\r\n\r\n"
+        return Data(head.utf8) + chunk
+    }
+
+    /// A RIFF/WAVE file of digital silence: 16-bit mono PCM, enough real
+    /// audio for an `AVPlayer` to load, seek and play.
+    private static func silentWAV(seconds: Int) -> Data {
+        let sampleRate = 8000
+        let dataSize = sampleRate * seconds * 2
+        var data = Data()
+        func append(_ text: String) { data.append(contentsOf: Array(text.utf8)) }
+        func appendLE32(_ value: UInt32) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
+        func appendLE16(_ value: UInt16) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
+        append("RIFF"); appendLE32(UInt32(36 + dataSize)); append("WAVE")
+        append("fmt "); appendLE32(16); appendLE16(1); appendLE16(1)
+        appendLE32(UInt32(sampleRate)); appendLE32(UInt32(sampleRate * 2)); appendLE16(2); appendLE16(16)
+        append("data"); appendLE32(UInt32(dataSize))
+        data.append(Data(count: dataSize))
+        return data
     }
 
     func testAbandoningForMonitoringClearsEverything() throws {
