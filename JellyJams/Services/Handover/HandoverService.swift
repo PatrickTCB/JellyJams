@@ -52,7 +52,14 @@ final class HandoverService {
     /// Set from the app's scene phase. Browsing — and the local-network
     /// permission it asks for — belongs to the foreground only.
     var isForeground = false {
-        didSet { reconcileBrowsing() }
+        didSet {
+            reconcileBrowsing()
+            // Returning to the foreground re-asserts the advertisement too:
+            // iOS can fail or silently unregister a suspended app's listener,
+            // and with the player paused nothing else re-reconciles it — the
+            // device would stay invisible to every peer until a force quit.
+            if isForeground { reconcileAdvertising() }
+        }
     }
 
     /// Set the first time the user opens the handover menu. Nothing touches
@@ -92,7 +99,7 @@ final class HandoverService {
     @ObservationIgnored private var fingerprint: String?
     @ObservationIgnored private var instanceId: String?
     @ObservationIgnored private var authenticator: HandoverAuthenticator?
-    @ObservationIgnored private var server: HandoverHTTPServer?
+    @ObservationIgnored private(set) var server: HandoverHTTPServer?
     @ObservationIgnored private var browser: NWBrowser?
     @ObservationIgnored private var playerObservation: Task<Void, Never>?
     @ObservationIgnored private var nameObservation: Task<Void, Never>?
@@ -319,12 +326,25 @@ final class HandoverService {
             server = nil
             return
         }
-        if let server {
+        if let server, server.isAlive {
             server.updateService(name: effectiveDeviceName, txtRecord: currentTXT())
         } else {
+            // A dead wrapper — the listener failed while the app was away —
+            // is replaced, not refreshed: updating a nil listener's service
+            // is a no-op that would leave this device invisible forever.
             let server = HandoverHTTPServer { [weak self] request in
                 guard let self else { return .serviceUnavailable }
                 return await self.handle(request)
+            }
+            server.onFailure = { [weak self, weak server] in
+                guard let self, let server else { return }
+                Task { @MainActor in
+                    guard self.server === server else { return }
+                    self.server = nil
+                    // While foregrounded, recover at once; while away, the
+                    // foreground reconcile starts the fresh listener.
+                    if self.isForeground { self.reconcileAdvertising() }
+                }
             }
             self.server = server
             Task {

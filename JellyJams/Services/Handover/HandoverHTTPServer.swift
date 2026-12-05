@@ -123,6 +123,21 @@ final class HandoverHTTPServer: @unchecked Sendable {
     private var listener: NWListener?
     private var liveConnections: [NWConnection] = []
 
+    /// Whether the listener is up — starting or ready. False once it has
+    /// failed or been stopped: the wrapper survives, but nothing answers,
+    /// and the owner must start a fresh one rather than refresh this one's
+    /// advertisement.
+    var isAlive: Bool { queue.sync { listener != nil } }
+
+    /// The port the listener answers on once ready; nil while starting or dead.
+    var port: UInt16? { queue.sync { listener?.port?.rawValue } }
+
+    /// Called when the listener fails on its own — the network went away,
+    /// the system reclaimed it — after it has stopped itself. The owner
+    /// decides whether to start a fresh one; a deliberate ``stop()`` never
+    /// calls this.
+    var onFailure: (@Sendable () -> Void)?
+
     init(handler: @escaping @Sendable (Request) async -> Response) {
         self.handler = handler
     }
@@ -154,6 +169,7 @@ final class HandoverHTTPServer: @unchecked Sendable {
                 case .failed(let error):
                     handoverLogger.error("Handover listener failed: \(error.localizedDescription, privacy: .public)")
                     self?.stop()
+                    self?.onFailure?()
                     resume.resume(.failure(error))
                 case .cancelled:
                     resume.resume(.failure(HandoverError.connectionFailed))
