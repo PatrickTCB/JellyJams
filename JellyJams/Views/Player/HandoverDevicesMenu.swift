@@ -68,8 +68,11 @@ struct HandoverDevicesPicker: View {
                 localURL: item.flatMap(downloads.localArtworkURL(for:)),
                 cornerRadius: 8
             )
+            #if os(tvOS)
+            .frame(minWidth:1280, idealWidth: 1920, minHeight: 720, idealHeight: 1080)
+            #else
             .frame(width: 56, height: 56)
-
+            #endif
             VStack(alignment: .leading, spacing: 2) {
                 Text(item?.displayName ?? "Not Playing")
                     .font(.headline)
