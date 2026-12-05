@@ -601,34 +601,36 @@ final class PlaybackHandoffTests: XCTestCase {
         XCTAssertNil(PlaybackHandoff.target(source: nil, currentItem: track(albumID: nil)))
     }
 
-    func testConfigureAndParseRoundTrip() throws {
+    func testConfigureWritesTheAnchorForOlderReceivers() throws {
         let target = BaseItemDto(id: "al", name: "Album", type: .musicAlbum)
         let activity = NSUserActivity(activityType: PlaybackHandoff.activityType)
 
         PlaybackHandoff.configure(activity, target: target)
 
         XCTAssertTrue(activity.isEligibleForHandoff)
-        let parsed = try XCTUnwrap(PlaybackHandoff.target(from: activity))
-        XCTAssertEqual(parsed.id, "al")
-        XCTAssertEqual(parsed.itemType, .musicAlbum)
-        XCTAssertEqual(parsed.name, "Album")
+        XCTAssertEqual(activity.title, "Album")
+        // The anchor travels as the wire keys an older receiver reads; a
+        // modern one adopts the live session and never looks.
+        XCTAssertEqual(activity.userInfo?["itemID"] as? String, "al")
+        XCTAssertEqual(activity.userInfo?["itemType"] as? String, ItemType.musicAlbum.rawValue)
+        XCTAssertEqual(activity.userInfo?["itemName"] as? String, "Album")
     }
 
     func testConfigureWithNoTargetClearsThePayload() {
         let activity = NSUserActivity(activityType: PlaybackHandoff.activityType)
         PlaybackHandoff.configure(activity, target: BaseItemDto(id: "al", name: "Album", type: .musicAlbum))
         PlaybackHandoff.configure(activity, target: nil)
-        XCTAssertNil(PlaybackHandoff.target(from: activity))
+        XCTAssertNil(activity.title)
+        XCTAssertNil(activity.userInfo?["itemID"] as? String)
     }
 
-    func testParseRejectsMissingOrNonNavigablePayloads() {
-        let empty = NSUserActivity(activityType: PlaybackHandoff.activityType)
-        XCTAssertNil(PlaybackHandoff.target(from: empty))
-
-        // A type the library cannot open never resolves, even if it arrives.
-        let song = NSUserActivity(activityType: PlaybackHandoff.activityType)
-        PlaybackHandoff.configure(song, target: BaseItemDto(id: "s", name: "Song", type: .audio))
-        XCTAssertNil(PlaybackHandoff.target(from: song))
+    func testConfigureCarriesNoAnchorForAnUnopenableSource() {
+        // A listen anchored on nothing navigable writes no anchor at all:
+        // `target(source:currentItem:)` only ever hands over the album, so
+        // what reaches `configure` is already filtered.
+        let activity = NSUserActivity(activityType: PlaybackHandoff.activityType)
+        PlaybackHandoff.configure(activity, target: PlaybackHandoff.target(source: nil, currentItem: nil))
+        XCTAssertNil(activity.userInfo?["itemID"] as? String)
     }
 }
 #endif
