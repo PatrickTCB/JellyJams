@@ -17,7 +17,6 @@ struct MainShellView: View {
     @Environment(SessionStore.self) private var session
     @Environment(PlayerController.self) private var player
     @Environment(PlayerPresentation.self) private var playerPresentation
-    @Environment(LibraryRouter.self) private var router
     #if !os(tvOS)
     @Environment(DownloadStore.self) private var downloads
     #endif
@@ -33,17 +32,6 @@ struct MainShellView: View {
     /// the app is registered with a backend.
     private var librarySections: [LibrarySection] {
         LibrarySection.libraryGroup(showingMixtapes: preferences.isBackendConfigured)
-    }
-
-    /// The section a pending Handoff request opens, if any.
-    private var handoffTargetSection: LibrarySection? {
-        router.request.flatMap { LibraryRouter.section(for: $0.item) }
-    }
-
-    /// The open request for a given section's stack: only the targeted section
-    /// receives it, so exactly one stack pushes the item and consumes it.
-    private func openRequest(for section: LibrarySection) -> LibraryRouter.Request? {
-        section == handoffTargetSection ? router.request : nil
     }
 
     var body: some View {
@@ -74,19 +62,6 @@ struct MainShellView: View {
             // that no longer exists.
             .onChange(of: preferences.isBackendConfigured) { _, active in
                 if !active, selection == .mixtapes { selection = .albums }
-            }
-            // A Handoff continuation asks the library to open an item. Select
-            // the tab that can show it; that tab's stack pushes the item and
-            // consumes the request (see ``LibraryNavigationStack``).
-            .onChange(of: router.request?.id, initial: true) { _, _ in
-                guard let target = handoffTargetSection else { return }
-                #if os(iOS)
-                // The iPhone tab bar gathers the browsing sections under one
-                // Library tab, whose value is `.albums`.
-                selection = horizontalSizeClass == .compact ? .albums : target
-                #else
-                selection = target
-                #endif
             }
             #if os(tvOS)
             // A playback session starting from nothing opens the player;
@@ -161,10 +136,7 @@ struct MainShellView: View {
             }
 
             Tab("Library", systemImage: "square.stack", value: LibrarySection.albums) {
-                LibraryNavigationStack(
-                    openRequest: handoffTargetSection != nil ? router.request : nil,
-                    onOpenRequestConsumed: { router.consume($0) }
-                ) {
+                LibraryNavigationStack {
                     LibraryHubView()
                         .toolbar { ToolbarItem(placement: .primaryAction) { AccountMenu() } }
                 }
@@ -241,10 +213,7 @@ struct MainShellView: View {
     /// section's scrolling bar (``TVScrollingBarSlot``) carries its contents
     /// instead. The shell's own actions ride the environment channel into it.
     @ViewBuilder private func sectionTab(_ section: LibrarySection) -> some View {
-        let content = LibraryNavigationStack(
-            openRequest: openRequest(for: section),
-            onOpenRequestConsumed: { router.consume($0) }
-        ) {
+        let content = LibraryNavigationStack {
             SectionRootView(section: section)
                 .toolbar {
                     // Text to Tunes is a Home-screen feature, so its button is
