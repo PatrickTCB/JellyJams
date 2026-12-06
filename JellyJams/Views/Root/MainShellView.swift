@@ -15,7 +15,7 @@ struct MainShellView: View {
     /// hosted above the tabs in ``body``, like the player and settings ones.
     @State private var isPresentingTextToTunes = false
     @Environment(SessionStore.self) private var session
-    @Environment(PlayerController.self) private var player
+    @Environment(PlaybackRouter.self) private var playbackRouter
     @Environment(PlayerPresentation.self) private var playerPresentation
     #if !os(tvOS)
     @Environment(DownloadStore.self) private var downloads
@@ -64,12 +64,14 @@ struct MainShellView: View {
                 if !active, selection == .mixtapes { selection = .albums }
             }
             #if os(tvOS)
-            // A playback session starting from nothing opens the player;
-            // one starting while a session is already running keeps the
-            // current screen — the listener is already listening. Track
-            // changes and queue swaps never cross this transition, so they
-            // never interrupt whatever is on screen.
-            .onChange(of: player.currentItem == nil) { wasEmpty, isEmpty in
+            // A playback session starting from nothing opens the player —
+            // including a handover session selected while this device is
+            // idle, since the surface is the playback the UI follows. One
+            // starting while a session is already running keeps the current
+            // screen — the listener is already listening. Track changes and
+            // queue swaps never cross this transition, so they never
+            // interrupt whatever is on screen.
+            .onChange(of: playbackRouter.surface.currentItem == nil) { wasEmpty, isEmpty in
                 if wasEmpty && !isEmpty {
                     playerPresentation.isShowingPlayer = true
                 }
