@@ -50,6 +50,13 @@ final class HandoverWireTests: XCTestCase {
             HandoverControl(action: .addToQueue, itemIds: ["x", "y"]),
             HandoverControl(action: .removeFromQueue, entryIds: [entryId]),
             HandoverControl(action: .playAt, entryId: entryId),
+            HandoverControl(
+                action: .playItems,
+                itemIds: ["x", "y"],
+                startIndex: 1,
+                shuffled: true,
+                source: HandoverSource(id: "album-1", type: "MusicAlbum", name: "New Album")
+            ),
         ]
         for command in commands {
             let data = try JSONEncoder().encode(command)

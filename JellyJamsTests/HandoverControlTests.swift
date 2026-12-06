@@ -117,6 +117,47 @@ final class HandoverControlTests: XCTestCase {
         XCTAssertEqual(player.queue.compactMap(\.item.id), ["a", "x", "y"])
     }
 
+    /// A new listen from the controlling device replaces the source's queue
+    /// exactly as a local play would: the ids resolve against the source's
+    /// own server, the named start position is honoured, and the collection
+    /// anchor is kept.
+    func testPlayItemsStartsANewListenOnTheSource() async throws {
+        URLProtocolStub.handler = { request in
+            (try emptyResponse(for: request, statusCode: 200), itemsPayload([(id: "x", type: "Audio"), (id: "y", type: "Audio"), (id: "z", type: "Audio")]))
+        }
+        let player = PlayerController()
+        player.configure(client: TestFixtures.stubbedClient())
+        player.play([TestFixtures.item(id: "old")])
+        let handover = makeHandover(player: player, client: TestFixtures.stubbedClient())
+
+        await handover.apply(HandoverControl(
+            action: .playItems,
+            itemIds: ["x", "y", "z"],
+            startIndex: 1,
+            source: HandoverSource(id: "album-1", type: ItemType.musicAlbum.rawValue, name: "New Album")
+        ))
+
+        XCTAssertEqual(player.queue.compactMap(\.item.id), ["x", "y", "z"])
+        XCTAssertEqual(player.currentIndex, 1)
+        XCTAssertEqual(player.playbackSource?.id, "album-1")
+        XCTAssertTrue(player.isPlaying)
+    }
+
+    func testPlayItemsCanStartShuffled() async throws {
+        URLProtocolStub.handler = { request in
+            (try emptyResponse(for: request, statusCode: 200), itemsPayload([(id: "x", type: "Audio"), (id: "y", type: "Audio"), (id: "z", type: "Audio")]))
+        }
+        let player = PlayerController()
+        player.configure(client: TestFixtures.stubbedClient())
+        let handover = makeHandover(player: player, client: TestFixtures.stubbedClient())
+
+        await handover.apply(HandoverControl(action: .playItems, itemIds: ["x", "y", "z"], shuffled: true))
+
+        XCTAssertEqual(Set(player.queue.compactMap(\.item.id)), Set(["x", "y", "z"]))
+        XCTAssertTrue(player.isShuffled)
+        XCTAssertEqual(player.currentIndex, 0)
+    }
+
     /// The Infinite Queue command flips the *source's* own switch — the
     /// listening device's queue is the one that grows, on its own device.
     func testToggleInfiniteQueueFlipsTheSourcesPreference() async throws {
@@ -252,6 +293,56 @@ final class HandoverControlTests: XCTestCase {
         let command = await recorder.commands.first
         XCTAssertEqual(command?.action, .addToQueue)
         XCTAssertEqual(command?.itemIds, ["x", "y"])
+    }
+
+    func testMonitorSendsPlayItems() async throws {
+        let (device, recorder) = try await startRecordingSource()
+        let monitor = makeMonitor(device: device)
+        monitor.start()
+        defer { monitor.stop() }
+
+        monitor.play(
+            [TestFixtures.item(id: "x"), TestFixtures.item(id: "y")],
+            startAt: 1,
+            shuffled: true,
+            source: TestFixtures.item(id: "album-1", type: .musicAlbum)
+        )
+        let settled = await awaitEventually { await recorder.commands.count >= 1 }
+        XCTAssertTrue(settled)
+        let command = await recorder.commands.first
+        XCTAssertEqual(command?.action, .playItems)
+        XCTAssertEqual(command?.itemIds, ["x", "y"])
+        XCTAssertEqual(command?.startIndex, 1)
+        XCTAssertEqual(command?.shuffled, true)
+        XCTAssertEqual(command?.source, HandoverSource(id: "album-1", type: ItemType.musicAlbum.rawValue, name: "album-1"))
+    }
+
+    /// The behaviour the feature exists for: playing an album while
+    /// controlling another device commands that device. The monitor stays
+    /// up and the local player stays empty — playing here no longer ditches
+    /// the monitored session.
+    func testPlayingThroughTheRouterCommandsTheMonitoredDevice() async throws {
+        let (device, recorder) = try await startRecordingSource()
+        let player = PlayerController()
+        player.configure(client: TestFixtures.offlineClient())
+        let handover = makeHandover(player: player, client: TestFixtures.offlineClient())
+        handover.publish(discovered: [device])
+        handover.select(device)
+        XCTAssertNotNil(handover.monitor)
+
+        handover.router.surface.play(
+            [TestFixtures.item(id: "x")],
+            source: TestFixtures.item(id: "album-1", type: .musicAlbum)
+        )
+
+        let settled = await awaitEventually { await recorder.commands.count >= 1 }
+        XCTAssertTrue(settled)
+        let command = await recorder.commands.first
+        XCTAssertEqual(command?.action, .playItems)
+        XCTAssertEqual(command?.itemIds, ["x"])
+        XCTAssertNotNil(handover.monitor, "Playing an album must not ditch the monitored session")
+        XCTAssertNil(player.currentItem, "The listen belongs to the controlled device, not this one")
+        handover.endMonitoring()
     }
 
     func testMonitorSendsInfiniteQueueToggle() async throws {

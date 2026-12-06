@@ -615,29 +615,30 @@ final class PlayerControllerHandoverTests: XCTestCase {
         XCTAssertFalse(router.surface.isRemote)
     }
 
-    /// The idle rule: with nothing playing here, the most recently active
-    /// discovered session is picked up on its own — the browse's order is
-    /// the follow order.
-    func testIdleDeviceFollowsTheMostRecentlyActiveSession() throws {
+    /// An idle device stays its own: discovering sessions — however recently
+    /// active — never starts controlling one. Monitoring begins only from an
+    /// explicit pick in the handover menu.
+    func testIdleDeviceDoesNotFollowDiscoveredSessions() throws {
         let player = PlayerController()
         player.configure(client: TestFixtures.offlineClient())
         let router = PlaybackRouter(player: player)
         let handover = makeHandover(player: player, router: router)
-        defer { handover.endMonitoring() }
 
         handover.publish(discovered: [
             TestFixtures.handoverDevice(id: "newer"),
             TestFixtures.handoverDevice(id: "older", lastActive: Date().addingTimeInterval(-60))
         ])
 
-        XCTAssertEqual(handover.monitor?.device.id, "newer")
-        XCTAssertTrue(router.surface.isRemote)
+        XCTAssertNil(handover.monitor)
+        XCTAssertFalse(router.surface.isRemote)
+        XCTAssertEqual(handover.discoveredDevices.map(\.id), ["newer", "older"],
+                       "The menu still lists what the browse found, newest first")
     }
 
     /// The menu's entry for this device: the followed session is let go and
-    /// this device sits at its own empty player — and the browse listing a
+    /// this device sits at its own empty player — and the browse listing the
     /// session again does not snap it back up.
-    func testReturningToLocalEndsMonitoringAndHoldsTheIdleRuleOff() throws {
+    func testReturningToLocalEndsMonitoring() throws {
         let player = PlayerController()
         player.configure(client: TestFixtures.offlineClient())
         let router = PlaybackRouter(player: player)
@@ -645,23 +646,22 @@ final class PlayerControllerHandoverTests: XCTestCase {
         let device = TestFixtures.handoverDevice()
 
         handover.publish(discovered: [device])
+        handover.select(device)
         XCTAssertNotNil(handover.monitor)
 
         handover.returnToLocal()
 
         XCTAssertNil(handover.monitor)
         XCTAssertFalse(router.surface.isRemote)
-        XCTAssertTrue(handover.staysLocal)
 
         handover.publish(discovered: [device])
-        XCTAssertNil(handover.monitor, "The hold keeps the session followed by nobody")
-
-        handover.endMonitoring()
+        XCTAssertNil(handover.monitor, "Only a menu pick starts monitoring, never the browse")
     }
 
-    /// The hold is against the idle rule only: it answers a local listen,
-    /// which owns the player while it runs and lifts the hold when it ends.
-    func testALocalListenAnswersTheHold() throws {
+    /// A local listen (Siri, CarPlay) still ends an explicitly picked
+    /// monitoring session — and when the listen ends, nothing resumes:
+    /// the device is idle and its own again.
+    func testALocalListenEndsMonitoringAndNothingResumesIt() throws {
         let player = PlayerController()
         player.configure(client: TestFixtures.offlineClient())
         let router = PlaybackRouter(player: player)
@@ -669,19 +669,17 @@ final class PlayerControllerHandoverTests: XCTestCase {
         let device = TestFixtures.handoverDevice()
 
         handover.publish(discovered: [device])
-        handover.returnToLocal()
-        XCTAssertTrue(handover.staysLocal)
+        handover.select(device)
+        XCTAssertNotNil(handover.monitor)
 
         player.play([TestFixtures.item(id: "a")])
         handover.publish(discovered: [device])
-        XCTAssertFalse(handover.staysLocal)
         XCTAssertNil(handover.monitor, "Local playback takes precedence over following")
 
-        // The listen ended — idle again, and the idle rule returns.
+        // The listen ended — idle again, and still nobody's controller.
         player.clearQueue()
         handover.publish(discovered: [device])
-        XCTAssertEqual(handover.monitor?.device.id, device.id)
-
-        handover.endMonitoring()
+        XCTAssertNil(handover.monitor)
+        XCTAssertFalse(router.surface.isRemote)
     }
 }
