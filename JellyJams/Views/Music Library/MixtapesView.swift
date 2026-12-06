@@ -13,7 +13,7 @@ import SwiftUI
 /// puts on them — see ``mixtapeName(_:)``.
 struct MixtapesView: View {
     @Environment(SessionStore.self) private var session
-    @Environment(PlayerController.self) private var player
+    @Environment(PlaybackRouter.self) private var playbackRouter
     @Environment(PreferencesStore.self) private var preferences
     @Environment(PlaylistStore.self) private var playlistStore
     let model: PagedItems
@@ -105,7 +105,7 @@ struct MixtapesView: View {
                 guard !tracks.isEmpty else {
                     throw JellyfinError.emptyCollection(mixtapeName(mixtape))
                 }
-                player.play(tracks, source: mixtape)
+                playbackRouter.surface.play(tracks, source: mixtape)
             } catch {
                 // The root-hosted alert, as with the context menu's actions:
                 // the failure lands long after the tap that caused it.

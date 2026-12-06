@@ -11,7 +11,7 @@ struct HomeItemTile: View {
     var onSelect: ((BaseItemDto) -> Void)?
 
     @Environment(SessionStore.self) private var session
-    @Environment(PlayerController.self) private var player
+    @Environment(PlaybackRouter.self) private var playbackRouter
     @Environment(PlaylistStore.self) private var playlistStore
 
     var body: some View {
@@ -48,7 +48,7 @@ struct HomeItemTile: View {
                     guard !tracks.isEmpty else {
                         throw JellyfinError.emptyCollection(item.displayName)
                     }
-                    player.play(tracks, source: item)
+                    playbackRouter.surface.play(tracks, source: item)
                 } catch where !error.isCancellation {
                     playlistStore.presentActionError(error.userFacingMessage)
                 } catch {}

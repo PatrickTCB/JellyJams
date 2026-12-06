@@ -43,7 +43,6 @@ struct TrackRow: View {
     }
 
     @Environment(SessionStore.self) private var session
-    @Environment(PlayerController.self) private var player
     @Environment(PlaybackRouter.self) private var playbackRouter
     @Environment(LibraryNavigator.self) private var navigator
     @Environment(PlaylistStore.self) private var playlistStore
@@ -69,7 +68,9 @@ struct TrackRow: View {
     @Environment(\.editMode) private var editMode
     #endif
 
-    private var isCurrent: Bool { player.currentItem?.id == track.id }
+    /// The current track on whichever device is being listened to — the
+    /// monitored one while handover controls it, else this device's own.
+    private var isCurrent: Bool { playbackRouter.surface.currentItem?.id == track.id }
     private var isFavourite: Bool { favourites.isFavourite(track) }
     #if !os(tvOS)
     private var isDownloaded: Bool { downloads.isDownloaded(track) }
@@ -192,7 +193,7 @@ struct TrackRow: View {
                 .frame(width: 40, height: 40)
         } else if isCurrent {
             numberColumn {
-                Image(systemName: player.isPlaying ? "speaker.wave.2.fill" : "pause.fill")
+                Image(systemName: playbackRouter.surface.isPlaying ? "speaker.wave.2.fill" : "pause.fill")
                     .font(.caption)
                     .foregroundStyle(.tint)
             }

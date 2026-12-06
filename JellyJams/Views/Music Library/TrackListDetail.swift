@@ -21,7 +21,7 @@ struct TrackListDetail: View {
     @Environment(SessionStore.self) private var session
     @Environment(LibraryNavigator.self) private var navigator
     @Environment(DownloadStore.self) private var downloads
-    @Environment(PlayerController.self) private var player
+    @Environment(PlaybackRouter.self) private var playbackRouter
     @State private var loader = LoadableModel<[BaseItemDto]>([])
     /// Measured here rather than inside the row so the suggestion row can
     /// render nothing when it has nothing, and still know how much to ask for.
@@ -310,9 +310,9 @@ struct TrackListDetail: View {
             onRemoveFromPlaylist: isEditablePlaylist ? { removeFromPlaylist(track) } : nil,
             onWrapDown: focusBottom == .tracks && index == items.count - 1 ? { isTopFocused = true } : nil
         ) {
-            player.play(items, startAt: index, source: headerItem)
+            playbackRouter.surface.play(items, startAt: index, source: headerItem)
         }
-        .remotePlayAction { player.play(items, startAt: index, source: headerItem) }
+        .remotePlayAction { playbackRouter.surface.play(items, startAt: index, source: headerItem) }
     }
 
     /// On tvOS the single press belongs to playback: there is no selection
@@ -429,7 +429,7 @@ struct TrackListDetail: View {
             playButton
 
             Button {
-                player.play(tracks, shuffled: true, source: headerItem)
+                playbackRouter.surface.play(tracks, shuffled: true, source: headerItem)
             } label: {
                 Image(systemName: "shuffle")
             }
@@ -464,7 +464,7 @@ struct TrackListDetail: View {
     /// The header's Play button — the remote's wrap-to-top focus target.
     @ViewBuilder private var playButton: some View {
         let button = Button {
-            player.play(tracks, source: headerItem)
+            playbackRouter.surface.play(tracks, source: headerItem)
         } label: {
             Image(systemName: "play.fill")
         }

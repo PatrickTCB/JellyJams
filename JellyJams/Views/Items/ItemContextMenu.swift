@@ -9,7 +9,6 @@ struct ItemContextMenu: ViewModifier {
     let item: BaseItemDto
 
     @Environment(SessionStore.self) private var session
-    @Environment(PlayerController.self) private var player
     @Environment(PlaybackRouter.self) private var playbackRouter
     @Environment(LibraryNavigator.self) private var navigator
     @Environment(PlaylistStore.self) private var playlistStore
@@ -221,9 +220,9 @@ struct ItemContextMenu: ViewModifier {
                 }
                 switch action {
                 case .play:
-                    player.play(tracks, source: item)
+                    playbackRouter.surface.play(tracks, source: item)
                 case .shuffle:
-                    player.play(tracks, shuffled: true, source: item)
+                    playbackRouter.surface.play(tracks, shuffled: true, source: item)
                 case .playNext:
                     playbackRouter.surface.playNext(tracks)
                 case .addToQueue:

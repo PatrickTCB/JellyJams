@@ -9,7 +9,7 @@ struct ArtistDetailView: View {
     private static let derivedGenreLimit = 8
 
     @Environment(SessionStore.self) private var session
-    @Environment(PlayerController.self) private var player
+    @Environment(PlaybackRouter.self) private var playbackRouter
     @Environment(PlaylistStore.self) private var playlistStore
     @State private var loader = LoadableModel(LibraryRepository.ArtistOverview())
     @State private var contentWidth: CGFloat = 0
@@ -40,8 +40,8 @@ struct ArtistDetailView: View {
                     subtitle: Format.albumAndSongCount(overview.albums.count, overview.songCount),
                     isCircular: true,
                     canPlay: !overview.playbackSample.isEmpty,
-                    onPlay: { player.play(overview.playbackSample, source: artist) },
-                    onShuffle: { player.play(overview.playbackSample, shuffled: true, source: artist) },
+                    onPlay: { playbackRouter.surface.play(overview.playbackSample, source: artist) },
+                    onShuffle: { playbackRouter.surface.play(overview.playbackSample, shuffled: true, source: artist) },
                     topFocus: $isTopFocused
                 )
                 .remoteFocusSection()
@@ -163,9 +163,9 @@ struct ArtistDetailView: View {
                             && index == group.tracks.count - 1
                             ? { isTopFocused = true } : nil
                     ) {
-                        player.play(group.tracks, startAt: index, source: group.album)
+                        playbackRouter.surface.play(group.tracks, startAt: index, source: group.album)
                     }
-                    .remotePlayAction { player.play(group.tracks, startAt: index, source: group.album) }
+                    .remotePlayAction { playbackRouter.surface.play(group.tracks, startAt: index, source: group.album) }
                 }
             }
         }
@@ -190,7 +190,7 @@ struct ArtistDetailView: View {
                     guard !tracks.isEmpty else {
                         throw JellyfinError.emptyCollection(album.displayName)
                     }
-                    player.play(tracks, source: album)
+                    playbackRouter.surface.play(tracks, source: album)
                 } catch where !error.isCancellation {
                     playlistStore.presentActionError(error.userFacingMessage)
                 } catch {}

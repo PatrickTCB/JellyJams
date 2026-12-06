@@ -82,7 +82,7 @@ struct DownloadsView: View {
     }
 
     @Environment(DownloadStore.self) private var downloads
-    @Environment(PlayerController.self) private var player
+    @Environment(PlaybackRouter.self) private var playbackRouter
     @Environment(PreferencesStore.self) private var preferences
     @Environment(SessionStore.self) private var session
     @State private var tab: Tab = .albums
@@ -279,7 +279,7 @@ struct DownloadsView: View {
             Section {
                 ForEach(TrackEntry.rows(tracks)) { entry in
                     TrackRow(track: entry.item, showArtwork: true, selectedTracks: songSelection.contains(entry.id) ? selected : []) {
-                        player.play(tracks, startAt: tracks.firstIndex { $0.id == entry.item.id } ?? 0)
+                        playbackRouter.surface.play(tracks, startAt: tracks.firstIndex { $0.id == entry.item.id } ?? 0)
                     }
                 }
             } header: {
@@ -569,13 +569,12 @@ private struct DownloadedGroupContextMenu: ViewModifier {
 
     @Environment(SessionStore.self) private var session
     @Environment(DownloadStore.self) private var downloads
-    @Environment(PlayerController.self) private var player
     @Environment(PlaybackRouter.self) private var playbackRouter
 
     func body(content: Content) -> some View {
         content.contextMenu {
-            Button { player.play(tracks) } label: { Label("Play", systemImage: "play.fill") }
-            Button { player.play(tracks, shuffled: true) } label: { Label("Shuffle", systemImage: "shuffle") }
+            Button { playbackRouter.surface.play(tracks) } label: { Label("Play", systemImage: "play.fill") }
+            Button { playbackRouter.surface.play(tracks, shuffled: true) } label: { Label("Shuffle", systemImage: "shuffle") }
             Button { playbackRouter.surface.playNext(tracks) } label: { Label("Play Next", systemImage: "text.insert") }
             Button { playbackRouter.surface.addToQueue(tracks) } label: { Label("Add to Queue", systemImage: "text.append") }
 

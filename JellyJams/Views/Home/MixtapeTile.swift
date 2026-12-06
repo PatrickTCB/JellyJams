@@ -7,7 +7,7 @@ struct MixtapeTile: View {
     let mixtape: BaseItemDto
 
     @Environment(SessionStore.self) private var session
-    @Environment(PlayerController.self) private var player
+    @Environment(PlaybackRouter.self) private var playbackRouter
     @Environment(PlaylistStore.self) private var playlistStore
     @Environment(PreferencesStore.self) private var preferences
 
@@ -24,7 +24,7 @@ struct MixtapeTile: View {
             mixtape,
             mixtapeName: preferences.mixtapeName(for: mixtape),
             library: session.library,
-            player: player,
+            surface: playbackRouter.surface,
             playlistStore: playlistStore
         )
     }
@@ -40,7 +40,7 @@ enum MixtapePlayback {
         _ mixtape: BaseItemDto,
         mixtapeName: String,
         library: LibraryRepository,
-        player: PlayerController,
+        surface: any PlaybackSurface,
         playlistStore: PlaylistStore
     ) {
         Task {
@@ -49,7 +49,7 @@ enum MixtapePlayback {
                 guard !tracks.isEmpty else {
                     throw JellyfinError.emptyCollection(mixtapeName)
                 }
-                player.play(tracks, source: mixtape)
+                surface.play(tracks, source: mixtape)
             } catch {
                 playlistStore.presentActionError(error.userFacingMessage)
             }

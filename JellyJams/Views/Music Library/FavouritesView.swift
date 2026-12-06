@@ -9,7 +9,7 @@ struct FavouritesView: View {
     }
 
     @Environment(SessionStore.self) private var session
-    @Environment(PlayerController.self) private var player
+    @Environment(PlaybackRouter.self) private var playbackRouter
     @Bindable var songs: PagedItems
     @Bindable var albums: PagedItems
     @Bindable var artists: PagedItems
@@ -84,7 +84,7 @@ struct FavouritesView: View {
     @ViewBuilder private var tabActions: some View {
         switch tab {
         case .songs:
-            Button { player.play(songs.items, shuffled: true) } label: {
+            Button { playbackRouter.surface.play(songs.items, shuffled: true) } label: {
                 Label("Shuffle", systemImage: "shuffle")
             }
             .disabled(songs.isEmpty)
@@ -171,9 +171,9 @@ struct FavouritesView: View {
     private func songRows(entries: [TrackEntry], items: [BaseItemDto], selected: [BaseItemDto]) -> some View {
         ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
             TrackRow(track: entry.item, showArtwork: true, tapBehavior: rowTapBehavior, selectedTracks: songSelection.contains(entry.id) ? selected : []) {
-                player.play(items, startAt: index)
+                playbackRouter.surface.play(items, startAt: index)
             }
-            .remotePlayAction { player.play(items, startAt: index) }
+            .remotePlayAction { playbackRouter.surface.play(items, startAt: index) }
             .task(id: songs.settledLoads) { await songs.loadMoreIfNeeded(entry.item) }
         }
     }

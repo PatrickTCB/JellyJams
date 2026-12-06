@@ -13,7 +13,7 @@ struct InstantMixButton: View {
     let item: BaseItemDto
 
     @Environment(SessionStore.self) private var session
-    @Environment(PlayerController.self) private var player
+    @Environment(PlaybackRouter.self) private var playbackRouter
     @Environment(PlaylistStore.self) private var playlistStore
     @Environment(\.offlineBrowsing) private var offlineBrowsing
 
@@ -40,7 +40,7 @@ struct InstantMixButton: View {
                 guard !tracks.isEmpty else {
                     throw JellyfinError.emptyInstantMix(item.displayName)
                 }
-                player.play(tracks)
+                playbackRouter.surface.play(tracks)
             } catch where !error.isCancellation {
                 // The root-hosted alert, as with the context menu's other
                 // actions: the failure lands after the menu has gone.

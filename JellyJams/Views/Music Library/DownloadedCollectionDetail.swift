@@ -60,7 +60,7 @@ struct DownloadedArtistDetail: View {
     let artist: DownloadStore.DownloadGroup
 
     @Environment(DownloadStore.self) private var downloads
-    @Environment(PlayerController.self) private var player
+    @Environment(PlaybackRouter.self) private var playbackRouter
 
     private var albums: [DownloadStore.DownloadGroup] {
         downloads.downloadedAlbums(forArtistID: artist.id)
@@ -91,8 +91,8 @@ struct DownloadedArtistDetail: View {
                     isCircular: true,
                     localArtworkURL: downloads.localArtworkURL(for: artist),
                     canPlay: !songs.isEmpty,
-                    onPlay: { player.play(songs, source: artist.item) },
-                    onShuffle: { player.play(songs, shuffled: true, source: artist.item) }
+                    onPlay: { playbackRouter.surface.play(songs, source: artist.item) },
+                    onShuffle: { playbackRouter.surface.play(songs, shuffled: true, source: artist.item) }
                 )
 
                 if !albums.isEmpty {

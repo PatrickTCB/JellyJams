@@ -18,7 +18,7 @@ struct PinnedItemsSection: View {
 
     @Environment(PreferencesStore.self) private var preferences
     @Environment(SessionStore.self) private var session
-    @Environment(PlayerController.self) private var player
+    @Environment(PlaybackRouter.self) private var playbackRouter
     @Environment(PlaylistStore.self) private var playlistStore
     @Environment(LibraryNavigator.self) private var navigator
     @Environment(PinnedItemsStore.self) private var pinnedItems
@@ -95,7 +95,7 @@ struct PinnedItemsSection: View {
                     item,
                     mixtapeName: preferences.mixtapeName(for: item),
                     library: session.library,
-                    player: player,
+                    surface: playbackRouter.surface,
                     playlistStore: playlistStore
                 )
             } else {

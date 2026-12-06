@@ -2,7 +2,7 @@ import SwiftUI
 
 struct SongsView: View {
     @Environment(SessionStore.self) private var session
-    @Environment(PlayerController.self) private var player
+    @Environment(PlaybackRouter.self) private var playbackRouter
     @Bindable var model: PagedItems
     /// The selected songs (rows are keyed by track id): click to select,
     /// double-click to play, shift-arrow to extend.
@@ -98,9 +98,9 @@ struct SongsView: View {
     private func rows(entries: [TrackEntry], items: [BaseItemDto], selected: [BaseItemDto]) -> some View {
         ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
             TrackRow(track: entry.item, showArtwork: true, tapBehavior: rowTapBehavior, selectedTracks: selection.contains(entry.id) ? selected : []) {
-                player.play(items, startAt: index)
+                playbackRouter.surface.play(items, startAt: index)
             }
-            .remotePlayAction { player.play(items, startAt: index) }
+            .remotePlayAction { playbackRouter.surface.play(items, startAt: index) }
             .task(id: model.settledLoads) { await model.loadMoreIfNeeded(entry.item) }
         }
     }
@@ -142,7 +142,7 @@ struct SongsView: View {
 
     private var shuffleButton: some View {
         Button {
-            player.play(model.items, shuffled: true)
+            playbackRouter.surface.play(model.items, shuffled: true)
         } label: {
             Label("Shuffle", systemImage: "shuffle")
         }

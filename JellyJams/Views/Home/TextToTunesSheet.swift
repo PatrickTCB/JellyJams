@@ -15,7 +15,7 @@ import SwiftUI
 struct TextToTunesSheet: View {
     @Environment(SessionStore.self) private var session
     @Environment(PreferencesStore.self) private var preferences
-    @Environment(PlayerController.self) private var player
+    @Environment(PlaybackRouter.self) private var playbackRouter
     @Environment(\.dismiss) private var dismiss
 
     @State private var query = ""
@@ -146,7 +146,7 @@ struct TextToTunesSheet: View {
                     destination: destination,
                     client: client
                 )
-                player.play(tracks)
+                playbackRouter.surface.play(tracks)
                 dismiss()
             } catch TextToTunes.Failure.noPicks {
                 errorMessage = "The backend couldn’t find any songs for that description — try a broader one."
