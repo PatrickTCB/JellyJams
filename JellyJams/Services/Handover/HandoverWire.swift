@@ -61,20 +61,28 @@ struct HandoverSnapshot: Codable, Sendable, Equatable {
 /// A remote-control command: `POST /control`. The source applies it to its
 /// own player exactly as a local tap would. Queue edits name entries by the
 /// source's ``QueueEntry/id`` (carried in the snapshot), so the same song
-/// twice stays two distinct targets; appends name items by server id, which
-/// the source resolves against its own server.
+/// twice stays two distinct targets; appends and new listens (`playItems`)
+/// name items by server id, which the source resolves against its own server.
 struct HandoverControl: Codable, Sendable, Equatable {
     enum Action: String, Codable, Sendable {
         case togglePlayPause, play, pause, next, previous
         case toggleShuffle, cycleRepeat, toggleInfiniteQueue
         case addToQueue, playNext, removeFromQueue, playAt, clearUpcoming
+        case playItems
     }
 
     let action: Action
-    /// For `addToQueue` / `playNext`: server item ids, in order.
+    /// For `addToQueue` / `playNext` / `playItems`: server item ids, in order.
     var itemIds: [String]?
     /// For `removeFromQueue`: the source entry ids to remove.
     var entryIds: [UUID]?
     /// For `playAt`: the source entry id to jump to.
     var entryId: UUID?
+    /// For `playItems`: the position in `itemIds` the listen starts from.
+    var startIndex: Int?
+    /// For `playItems`: whether the new queue starts shuffled.
+    var shuffled: Bool?
+    /// For `playItems`: the collection the listen started from — the same
+    /// anchor a local play carries, so the source's player keeps it.
+    var source: HandoverSource?
 }
