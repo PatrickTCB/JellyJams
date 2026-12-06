@@ -50,6 +50,11 @@ struct HandoverSnapshot: Codable, Sendable, Equatable {
     /// also reads as, standing the button down rather than misreporting it.
     var infiniteQueueEnabled: Bool? = nil
     var playSessionId: String
+    /// The source listen's identity — stable across its track advances and
+    /// queue edits, and adopted unchanged by a takeover, so the listen keeps
+    /// its identity as it moves between devices. Nil from a source built
+    /// before listens had identities; additive, so no protocol version bump.
+    var listenId: UUID? = nil
     var source: HandoverSource?
     /// The current track's title and artist, for the handover menu's
     /// preview line. Authenticated peers only — never TXT, which the whole

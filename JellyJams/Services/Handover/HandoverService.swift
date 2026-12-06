@@ -11,6 +11,10 @@ struct HandoverDevice: Identifiable, Equatable, Sendable {
     let id: String
     let name: String
     let deviceClass: String
+    /// The listen the device is advertising (`sid` in its TXT): the id a
+    /// controller remembers to resume following after a relaunch. Nil from
+    /// a device built before listens advertised their identity.
+    var sessionId: String? = nil
     let endpoint: NWEndpoint
     var lastActive: Date
     var previewTitle: String?
@@ -28,6 +32,18 @@ struct HandoverDevice: Identifiable, Equatable, Sendable {
     }
 }
 
+/// The session this device was last following, persisted so the next launch
+/// can resume it: which account it belonged to (the same fingerprint the
+/// browse filters on), which device advertised it, and which listen. The
+/// listen id is the source's `listenId` as its TXT published it — stable
+/// across the source's track advances, so a resume lands on the same listen
+/// even an hour and twenty tracks later.
+struct RememberedMonitor: Codable, Equatable, Sendable {
+    let fingerprint: String
+    let instanceId: String
+    let listenId: String
+}
+
 /// Owns the handover feature: this device's advertisement and API server,
 /// the browse for other devices' sessions, and the monitor the player UI
 /// follows when one is picked up.
@@ -36,11 +52,19 @@ struct HandoverDevice: Identifiable, Equatable, Sendable {
 /// - Advertise while signed in with a local session (playing *or paused*).
 /// - Browse while foregrounded and signed in, once the user has first opened
 ///   the handover menu — even during local playback.
-/// - Monitoring only begins from an explicit pick in the handover menu. An
-///   idle device stays its own, however many sessions the browse discovers.
+/// - Monitoring only begins from an explicit pick in the handover menu — or
+///   from resuming a remembered pick (below). An idle device stays its own,
+///   however many sessions the browse discovers.
 ///   The app's own play and queue actions command the monitored device
 ///   through the router, so they never start a local listen; one that starts
 ///   anyway (Siri) takes precedence and ends monitoring.
+/// - A picked session is remembered (device, listen, account) so a relaunch
+///   or a return to the foreground can resume following it while the same
+///   listen is still going — but only when controlling a session was the
+///   last thing this app was doing. The memory survives backgrounding and
+///   force quits; it is forgotten when the user returns to local, the listen
+///   is taken over or lost, a local listen takes precedence, or the account
+///   signs out — every path that brings playback back to this device.
 /// - CarPlay attaching steers back to this device: the car's templates drive
 ///   the phone's own player, so monitoring ends on connect.
 /// - Selecting a device while playing locally ditches the local listen the
@@ -57,11 +81,20 @@ final class HandoverService {
     var isForeground = false {
         didSet {
             reconcileBrowsing()
-            // Returning to the foreground re-asserts the advertisement too:
-            // iOS can fail or silently unregister a suspended app's listener,
-            // and with the player paused nothing else re-reconciles it — the
-            // device would stay invisible to every peer until a force quit.
-            if isForeground { reconcileAdvertising() }
+            if isForeground {
+                // Returning to the foreground re-asserts the advertisement too:
+                // iOS can fail or silently unregister a suspended app's listener,
+                // and with the player paused nothing else re-reconciles it — the
+                // device would stay invisible to every peer until a force quit.
+                reconcileAdvertising()
+                // And re-arms the resume of a remembered session: the last
+                // thing this app was doing may have been controlling one.
+                armResume()
+            } else {
+                // Standing down suspends the attempt, not the memory: the
+                // next foreground (or launch) tries again from what was kept.
+                dropResume(clearMemory: false)
+            }
         }
     }
 
@@ -170,8 +203,158 @@ final class HandoverService {
     }
     #endif
 
-    init(router: PlaybackRouter) {
+    // MARK: - Remembered session
+
+    /// The session this device was last following, as the sign-in wiring
+    /// loaded it: nil when nothing was remembered, or the memory belonged to
+    /// another account. Exposed for the tests.
+    private(set) var rememberedMonitor: RememberedMonitor?
+
+    /// A resume waiting for the browse to surface the remembered device:
+    /// the record it must match, and the moment it stops trying. Armed by
+    /// the foreground, suspended (memory kept) by the background.
+    private struct PendingResume {
+        let record: RememberedMonitor
+        let expires: Date
+    }
+
+    private var pendingResume: PendingResume?
+    @ObservationIgnored private var resumeTimeout: Task<Void, Never>?
+    private let defaults: UserDefaults
+    /// How long a resume attempt waits for the browse to find the remembered
+    /// device before giving up and forgetting it. Tests shrink it.
+    private let resumeWindow: TimeInterval
+    private static let monitorKey = "jellyjams.handoverMonitor"
+
+    init(router: PlaybackRouter, defaults: UserDefaults = .standard, resumeWindow: TimeInterval = 30) {
         self.router = router
+        self.defaults = defaults
+        self.resumeWindow = resumeWindow
+    }
+
+    /// Records the session being followed, so the next launch can resume it.
+    /// A device that advertises no listen id (an older build) leaves nothing
+    /// to match against — and supersedes whatever was remembered before.
+    private func rememberMonitor(for device: HandoverDevice) {
+        guard let fingerprint, let sessionId = device.sessionId, !sessionId.isEmpty else {
+            forgetRememberedMonitor()
+            return
+        }
+        let record = RememberedMonitor(
+            fingerprint: fingerprint,
+            instanceId: device.id,
+            listenId: sessionId
+        )
+        rememberedMonitor = record
+        if let data = try? JSONEncoder().encode(record) {
+            defaults.set(data, forKey: Self.monitorKey)
+        }
+    }
+
+    private func forgetRememberedMonitor() {
+        rememberedMonitor = nil
+        defaults.removeObject(forKey: Self.monitorKey)
+    }
+
+    /// Loads the memory at sign-in wiring and asks for the browse when it
+    /// names this account's session on another device. A memory that cannot
+    /// apply — another account, this same install, an unkeyed build — is
+    /// dropped rather than kept: it would never match anything. The attempt
+    /// itself is armed by the foreground, so a background launch (a Siri
+    /// intent) keeps the memory until the user actually opens the app.
+    private func loadRememberedMonitor() {
+        guard let fingerprint, let instanceId,
+              let data = defaults.data(forKey: Self.monitorKey),
+              let record = try? JSONDecoder().decode(RememberedMonitor.self, from: data),
+              record.fingerprint == fingerprint,
+              record.instanceId != instanceId,
+              !record.listenId.isEmpty,
+              HandoverKeys.configured != nil
+        else {
+            forgetRememberedMonitor()
+            return
+        }
+        rememberedMonitor = record
+        // Browsing here raises no local-network prompt at launch: a memory
+        // only exists because the user picked a session in a previous run,
+        // which already asked. A denied permission simply finds nothing, and
+        // the window closes on it.
+        isBrowsingRequested = true
+        reconcileBrowsing()
+        // The foreground transition normally arms this (a launch starts
+        // backgrounded); arm here only if wiring lands already foregrounded.
+        if isForeground { armResume() }
+    }
+
+    /// Arms the resume attempt: a remembered session, no monitor and no
+    /// local listen, and nothing already in flight. The memory's existence
+    /// is itself the "was controlling a session" test — every path that
+    /// brings playback back to this device (return to local, takeover, a
+    /// local listen taking precedence, sign-out) forgets it, so a device
+    /// that was last playing its own listen never arms a resume. Internal
+    /// so the tests can drive the foreground arming without running Bonjour.
+    func armResume() {
+        guard let record = rememberedMonitor,
+              monitor == nil, pendingResume == nil, !isTakingOver,
+              player?.currentItem == nil
+        else { return }
+        pendingResume = PendingResume(
+            record: record,
+            expires: Date().addingTimeInterval(resumeWindow)
+        )
+        resumeTimeout?.cancel()
+        let window = resumeWindow
+        resumeTimeout = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(window))
+            // A cancelled sleeper was superseded or dropped already; it must
+            // not act on the pending attempt that replaced it.
+            guard !Task.isCancelled, let self, self.pendingResume != nil else { return }
+            self.dropResume(clearMemory: true)
+        }
+    }
+
+    private func dropResume(clearMemory: Bool) {
+        pendingResume = nil
+        resumeTimeout?.cancel()
+        resumeTimeout = nil
+        if clearMemory { forgetRememberedMonitor() }
+    }
+
+    /// The resume's question, asked of every browse update: is the remembered
+    /// device there, still advertising the remembered listen? Found → follow
+    /// it again, exactly as a menu pick would. There with a different listen →
+    /// the session is over; give up at once. Absent → keep waiting until the
+    /// window closes.
+    private func attemptResume(from devices: [HandoverDevice]) {
+        guard let pending = pendingResume, let player, !isTakingOver else { return }
+        guard Date() < pending.expires else {
+            dropResume(clearMemory: true)
+            return
+        }
+        // A local listen takes precedence over a resume, the same rule the
+        // monitor follows; reconcileMonitoring drops the attempt when one
+        // starts.
+        guard monitor == nil, player.currentItem == nil else { return }
+        guard let device = devices.first(where: { $0.id == pending.record.instanceId }) else { return }
+        guard device.sessionId == pending.record.listenId else {
+            dropResume(clearMemory: true)
+            return
+        }
+        dropResume(clearMemory: false)
+        beginMonitoring(device)
+    }
+
+    /// Keeps the memory current while following: a source that starts a new
+    /// listen changes its advertised session, and the resume must name the
+    /// listen actually being followed, not the one the pick landed on.
+    private func refreshRememberedSession(from devices: [HandoverDevice]) {
+        guard let monitor,
+              let device = devices.first(where: { $0.id == monitor.device.id }),
+              let sessionId = device.sessionId, !sessionId.isEmpty,
+              let record = rememberedMonitor,
+              record.instanceId == device.id, record.listenId != sessionId
+        else { return }
+        rememberMonitor(for: device)
     }
 
     /// The process-lifetime wiring: the player whose state is advertised
@@ -191,7 +374,7 @@ final class HandoverService {
         playerObservation = Task { [weak self, weak player] in
             guard let player else { return }
             let state = Observations({
-                (player.currentItem?.id, player.isPlaying, player.queue.map(\.id), player.isShuffled, player.repeatMode)
+                (player.currentItem?.id, player.isPlaying, player.queue.map(\.id), player.isShuffled, player.repeatMode, player.listenId)
             })
             for await _ in state.dropFirst() {
                 guard let self else { return }
@@ -212,6 +395,13 @@ final class HandoverService {
         self.authenticator = client.map { client in
             HandoverAuthenticator { token in try await client.userId(forToken: token) }
         }
+        if client != nil {
+            loadRememberedMonitor()
+        } else {
+            // A sign-out forgets the followed session with everything else
+            // the account recorded.
+            dropResume(clearMemory: true)
+        }
         reconcileAdvertising()
         reconcileBrowsing()
         #if !os(tvOS)
@@ -229,6 +419,8 @@ final class HandoverService {
     /// album — then the picked session is followed.
     func select(_ device: HandoverDevice) {
         guard monitor?.device.id != device.id else { return }
+        // An explicit pick supersedes any launch resume still in flight.
+        dropResume(clearMemory: false)
         if player?.currentItem != nil {
             player?.abandonForMonitoring()
         }
@@ -244,6 +436,7 @@ final class HandoverService {
     func returnToLocal() {
         guard monitor != nil else { return }
         endMonitoring()
+        forgetRememberedMonitor()
     }
 
     /// "Move playback session here": the source answers its exact position
@@ -256,6 +449,8 @@ final class HandoverService {
             endMonitoring()
             await player.takeOver(snapshot)
             isTakingOver = false
+            // This device is the player now; there is no session to resume.
+            forgetRememberedMonitor()
             reconcileMonitoring()
         }
     }
@@ -300,6 +495,7 @@ final class HandoverService {
             endMonitoring()
             await player.takeOver(snapshot)
             isTakingOver = false
+            forgetRememberedMonitor()
             reconcileMonitoring()
             return true
         } catch {
@@ -322,6 +518,7 @@ final class HandoverService {
 
     private func beginMonitoring(_ device: HandoverDevice) {
         guard let client, let token = client.credentials?.token else { return }
+        rememberMonitor(for: device)
         let monitor = RemotePlaybackMonitor(
             device: device,
             client: client,
@@ -335,10 +532,15 @@ final class HandoverService {
         monitor.start()
     }
 
-    private func monitorLost(_ deviceId: String) {
+    /// The monitored device stopped answering: let it go, and forget the
+    /// session with it — a resume must not chase a device that is gone.
+    /// Internal so the tests can drive the loss without waiting out three
+    /// five-second polls.
+    func monitorLost(_ deviceId: String) {
         discoveredDevices.removeAll { $0.id == deviceId }
         if monitor?.device.id == deviceId {
             endMonitoring()
+            forgetRememberedMonitor()
         }
         reconcileMonitoring()
     }
@@ -352,6 +554,9 @@ final class HandoverService {
         // ditch-on-select rule promises.
         if player.currentItem != nil {
             if monitor != nil { endMonitoring() }
+            // The listen is here now — a resume would be chasing a session
+            // this device has already superseded.
+            dropResume(clearMemory: true)
             return
         }
         // A monitored device that has gone away ends the monitor. Nothing
@@ -368,6 +573,8 @@ final class HandoverService {
     /// directly, since a unit-test host runs no Bonjour.
     func publish(discovered devices: [HandoverDevice]) {
         discoveredDevices = devices
+        refreshRememberedSession(from: devices)
+        attemptResume(from: devices)
         reconcileMonitoring()
     }
 
@@ -434,6 +641,11 @@ final class HandoverService {
             "instance": instanceId ?? "",
             "v": String(HandoverIdentity.protocolVersion),
             "active": String(Int(Date().timeIntervalSince1970)),
+            // The listen's identity, so a controller can remember it and
+            // resume following after a relaunch. An opaque id, not a
+            // credential: it grants nothing — every request still presents
+            // the sealed token. The preview stays authenticated-only.
+            "sid": player?.listenId.uuidString ?? "",
         ])
     }
 
@@ -486,6 +698,7 @@ final class HandoverService {
                 id: id,
                 name: txt["name"] ?? name,
                 deviceClass: txt["cls"] ?? "desktopcomputer",
+                sessionId: txt["sid"].flatMap { $0.isEmpty ? nil : $0 },
                 endpoint: result.endpoint,
                 lastActive: Date(timeIntervalSince1970: Double(txt["active"] ?? "") ?? 0),
                 previewTitle: existing?.previewTitle,

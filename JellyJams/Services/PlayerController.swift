@@ -45,6 +45,9 @@ private struct PlaybackState: Codable, Sendable {
     let isShuffled: Bool
     let repeatMode: RepeatMode
     let playSessionId: String
+    /// Optional: a state saved before listens had identities decodes without
+    /// one, and the restored listen simply starts a fresh id.
+    let listenId: UUID?
     let source: PersistedSource?
 }
 
@@ -67,6 +70,7 @@ extension PlaybackState {
             isShuffled: snapshot.isShuffled,
             repeatMode: snapshot.repeatMode,
             playSessionId: snapshot.playSessionId,
+            listenId: snapshot.listenId,
             source: snapshot.source.map { PersistedSource(id: $0.id, type: $0.type, name: $0.name) }
         )
     }
@@ -187,6 +191,16 @@ final class PlayerController {
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var endObserver: NSObjectProtocol?
     @ObservationIgnored private var originalQueue: [QueueEntry]?
+    /// The identity of this *listen*, as distinct from ``playSessionId``:
+    /// one id from the moment a queue is started until it is replaced, stable
+    /// across track advances, queue edits, pause and resume — and across this
+    /// app's own relaunch, since the persisted state and a handover snapshot
+    /// both carry it. It is what the handover advertisement publishes as
+    /// `sid`, so a controller that remembers "session x on device y" can tell
+    /// at a glance whether the listen it followed is still going. A per-track
+    /// play session id could not answer that: the source advances tracks
+    /// while the controller is away.
+    private(set) var listenId = UUID()
     @ObservationIgnored private var playSessionId = UUID().uuidString
     @ObservationIgnored private var lastProgressReport = Date.distantPast
     @ObservationIgnored private var hasActivePlayback = false
@@ -388,6 +402,7 @@ final class PlayerController {
             isShuffled: isShuffled,
             repeatMode: repeatMode,
             playSessionId: playSessionId,
+            listenId: listenId,
             source: playbackSource.flatMap { item in
                 guard let id = item.id, let type = item.itemType else { return nil }
                 return PersistedSource(id: id, type: type.rawValue, name: item.name)
@@ -475,6 +490,11 @@ final class PlayerController {
         isShuffled = state.isShuffled
         repeatMode = state.repeatMode
         playSessionId = state.playSessionId
+        // The listen keeps its identity across a restore — a controller
+        // remembering this device's session still finds it after a relaunch.
+        // A takeover carries the source's id the same way; a state saved
+        // before listens had identities starts a fresh one.
+        listenId = state.listenId ?? UUID()
         playbackSource = state.source.flatMap { saved in
             ItemType(rawValue: saved.type).map { BaseItemDto(id: saved.id, name: saved.name, type: $0) }
         }
@@ -555,6 +575,7 @@ final class PlayerController {
             repeatMode: repeatMode,
             infiniteQueueEnabled: infiniteQueueEnabled,
             playSessionId: playSessionId,
+            listenId: listenId,
             source: playbackSource.flatMap { item in
                 guard let id = item.id, let type = item.itemType else { return nil }
                 return HandoverSource(id: id, type: type.rawValue, name: item.name)
@@ -633,6 +654,9 @@ final class PlayerController {
         // A whole new queue retires any extension still in flight for the
         // old one.
         queueGeneration = UUID()
+        // A new listen is a new session: the id controllers remember no
+        // longer names what this device is playing.
+        listenId = UUID()
         playbackSource = source
         let entries = audioItems.map { QueueEntry(item: $0) }
         originalQueue = nil
