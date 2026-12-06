@@ -35,6 +35,11 @@ protocol PlaybackSurface: AnyObject {
     func togglePlayPause()
     func next()
     func previous()
+    /// Starts a whole new listen, replacing the queue. While another device
+    /// is being controlled this commands *that* device's player — the app's
+    /// play actions all belong to the surface, never to the local player
+    /// directly, so a monitored session is not ditched by playing an album.
+    func play(_ items: [BaseItemDto], startAt index: Int, shuffled: Bool, source: BaseItemDto?)
     func play(atQueueIndex index: Int)
     func addToQueue(_ items: [BaseItemDto])
     func playNext(_ items: [BaseItemDto])
@@ -45,6 +50,15 @@ protocol PlaybackSurface: AnyObject {
     func cycleRepeatMode()
     func toggleInfiniteQueue()
     func seek(to seconds: Double)
+}
+
+extension PlaybackSurface {
+    /// The play requirement with the player's own default arguments, so a
+    /// call through the surface reads exactly like the local one it replaces:
+    /// `surface.play(tracks, source: album)`.
+    func play(_ items: [BaseItemDto], startAt index: Int = 0, shuffled: Bool = false, source: BaseItemDto? = nil) {
+        play(items, startAt: index, shuffled: shuffled, source: source)
+    }
 }
 
 extension PlayerController: PlaybackSurface {
