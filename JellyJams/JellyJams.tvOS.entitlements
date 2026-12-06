@@ -4,5 +4,9 @@
 <dict>
 	<key>com.apple.developer.siri</key>
 	<true/>
+	<key>com.apple.developer.user-management</key>
+	<array>
+		<string>runs-as-current-user-with-user-independent-keychain</string>
+	</array>
 </dict>
 </plist>

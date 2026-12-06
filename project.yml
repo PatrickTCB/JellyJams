@@ -80,6 +80,9 @@ targets:
         "TARGETED_DEVICE_FAMILY[sdk=appletv*]": "3"
         "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": JellyJams/JellyJams.macOS.entitlements
         "CODE_SIGN_ENTITLEMENTS[sdk=iphone*]": JellyJams/JellyJams.entitlements
+        # tvOS runs as the current Apple TV user (User Management entitlement):
+        # each system profile gets its own UserDefaults and Keychain, so each
+        # keeps its own signed-in Jellyfin account with no code changes.
         "CODE_SIGN_ENTITLEMENTS[sdk=appletv*]": JellyJams/JellyJams.tvOS.entitlements
         "LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]": "$(inherited) @executable_path/../Frameworks"
 
