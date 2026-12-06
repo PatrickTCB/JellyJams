@@ -21,7 +21,10 @@ enum HandoverIdentity {
     /// Version 2 sealed the Authorization credential (``HandoverAuthKey``)
     /// and added the Infinite Queue switch to the snapshot. Version 3 added
     /// the `playItems` control: a controller's play actions start the listen
-    /// on the controlled device, which an older source cannot apply.
+    /// on the controlled device, which an older source cannot apply. The
+    /// `sid` TXT key and the snapshot's `listenId` — the launch-resume
+    /// memory — are additive: an older peer ignores the key and decodes the
+    /// field as nil, so they need no bump.
     static let protocolVersion = 3
 
     /// The account+server scope two devices must share to see each other.
