@@ -22,6 +22,7 @@ final class CarPlayController: NSObject {
     private var player: PlayerController?
     private var downloads: DownloadStore?
     private var pinnedItems: PinnedItemsStore?
+    private weak var handover: HandoverService?
 
     /// The Home tab's list and the observations that keep it current. All
     /// belong to one CarPlay connection: the template is rebuilt on every
@@ -44,16 +45,22 @@ final class CarPlayController: NSObject {
     /// Captures the app's service objects. Called from the SwiftUI app; the
     /// references are read lazily by the handlers, so a template can be built
     /// before or after this runs.
-    func configure(session: SessionStore, player: PlayerController, downloads: DownloadStore, pinnedItems: PinnedItemsStore) {
+    func configure(session: SessionStore, player: PlayerController, downloads: DownloadStore, pinnedItems: PinnedItemsStore, handover: HandoverService) {
         self.session = session
         self.player = player
         self.downloads = downloads
         self.pinnedItems = pinnedItems
+        self.handover = handover
         observePinnedItems()
     }
 
     func connect(_ interfaceController: CPInterfaceController) {
         self.interfaceController = interfaceController
+        // The car is where the listener is now: every CarPlay template drives
+        // this phone's own player, so attaching steers back to local control
+        // — the same end of monitoring as the handover menu's own-device row.
+        // A no-op when nothing remote is being controlled.
+        handover?.returnToLocal()
         interfaceController.setRootTemplate(rootTemplate(), animated: false, completion: nil)
         observePinnedItems()
     }

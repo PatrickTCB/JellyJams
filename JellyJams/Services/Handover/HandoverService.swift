@@ -40,7 +40,9 @@ struct HandoverDevice: Identifiable, Equatable, Sendable {
 ///   idle device stays its own, however many sessions the browse discovers.
 ///   The app's own play and queue actions command the monitored device
 ///   through the router, so they never start a local listen; one that starts
-///   anyway (Siri, CarPlay) takes precedence and ends monitoring.
+///   anyway (Siri) takes precedence and ends monitoring.
+/// - CarPlay attaching steers back to this device: the car's templates drive
+///   the phone's own player, so monitoring ends on connect.
 /// - Selecting a device while playing locally ditches the local listen the
 ///   way playing another album would.
 @MainActor
@@ -345,9 +347,9 @@ final class HandoverService {
         guard let player, !isTakingOver else { return }
         // A local listen takes precedence: the app's play actions route to
         // the monitored device, so one starting here came from a device-local
-        // surface (Siri, CarPlay) — the clearest possible statement that this
-        // device is where the user wants to be. It ends monitoring, exactly
-        // as the ditch-on-select rule promises.
+        // surface (Siri) — the clearest possible statement that this device
+        // is where the user wants to be. It ends monitoring, exactly as the
+        // ditch-on-select rule promises.
         if player.currentItem != nil {
             if monitor != nil { endMonitoring() }
             return
