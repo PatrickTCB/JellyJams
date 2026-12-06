@@ -36,10 +36,11 @@ struct HandoverDevice: Identifiable, Equatable, Sendable {
 /// - Advertise while signed in with a local session (playing *or paused*).
 /// - Browse while foregrounded and signed in, once the user has first opened
 ///   the handover menu — even during local playback.
-/// - With no local session, auto-monitor the most recently active discovered
-///   device; local playback always takes precedence and ends monitoring.
-/// - Returning to this device from the menu holds that rule off — the device
-///   stays its own, idle or not — until a local listen starts.
+/// - Monitoring only begins from an explicit pick in the handover menu. An
+///   idle device stays its own, however many sessions the browse discovers.
+///   The app's own play and queue actions command the monitored device
+///   through the router, so they never start a local listen; one that starts
+///   anyway (Siri, CarPlay) takes precedence and ends monitoring.
 /// - Selecting a device while playing locally ditches the local listen the
 ///   way playing another album would.
 @MainActor
@@ -107,16 +108,10 @@ final class HandoverService {
     /// Bumped on every local state change so monitors can tell something
     /// happened between their five-second polls.
     @ObservationIgnored private var seq = 0
-    /// Holds off auto-monitoring while a takeover is landing: between the
+    /// Holds off reconciliation while a takeover is landing: between the
     /// monitor ending and the adopted queue arriving there is a moment with
-    /// neither, and the reconciler must not fill it with a new monitor.
+    /// neither, and the reconciler must not act on it.
     @ObservationIgnored private var isTakingOver = false
-    /// The user steered back to this device from a monitored session: stay
-    /// local — even idle, even with sessions discovered — until a local
-    /// listen starts or a remote session is picked again. Without this the
-    /// reconciler's idle rule would snap the same session straight back up.
-    /// Exposed for the views and tests; only the reconciler reads it.
-    private(set) var staysLocal = false
 
     #if !os(tvOS)
     /// A Handoff continuation waiting for this device's sign-in wiring: the
@@ -215,9 +210,6 @@ final class HandoverService {
         self.authenticator = client.map { client in
             HandoverAuthenticator { token in try await client.userId(forToken: token) }
         }
-        // A hold on monitoring is this user's choice about a session they
-        // were watching; it does not survive the sign-in transition.
-        staysLocal = false
         reconcileAdvertising()
         reconcileBrowsing()
         #if !os(tvOS)
@@ -235,8 +227,6 @@ final class HandoverService {
     /// album — then the picked session is followed.
     func select(_ device: HandoverDevice) {
         guard monitor?.device.id != device.id else { return }
-        // Picking a session is an answer to the hold either way.
-        staysLocal = false
         if player?.currentItem != nil {
             player?.abandonForMonitoring()
         }
@@ -248,11 +238,10 @@ final class HandoverService {
     /// and stay on this device's own listen. The local queue was ditched to
     /// start following in the first place, so this lands on an empty player
     /// — the same "Not Playing" screen a queue listened to its end gives.
-    /// The hold on auto-monitoring (``staysLocal``) is what keeps it there.
+    /// Nothing snaps back: monitoring only ever begins from a menu pick.
     func returnToLocal() {
         guard monitor != nil else { return }
         endMonitoring()
-        staysLocal = true
     }
 
     /// "Move playback session here": the source answers its exact position
@@ -354,24 +343,20 @@ final class HandoverService {
 
     private func reconcileMonitoring() {
         guard let player, !isTakingOver else { return }
-        // Local playback takes precedence: starting a local listen ends
-        // monitoring, exactly as the ditch-on-select rule promises — and
-        // answers a hold from the menu: a listen here is the clearest
-        // possible statement that this device is where the user wants to be.
+        // A local listen takes precedence: the app's play actions route to
+        // the monitored device, so one starting here came from a device-local
+        // surface (Siri, CarPlay) — the clearest possible statement that this
+        // device is where the user wants to be. It ends monitoring, exactly
+        // as the ditch-on-select rule promises.
         if player.currentItem != nil {
-            staysLocal = false
             if monitor != nil { endMonitoring() }
             return
         }
-        // A monitored device that has gone away ends the monitor.
+        // A monitored device that has gone away ends the monitor. Nothing
+        // takes its place: an idle device stays its own until the user picks
+        // a session in the handover menu.
         if let monitor, !discoveredDevices.contains(where: { $0.id == monitor.device.id }) {
             endMonitoring()
-        }
-        // Idle with sessions about: follow the most recently active one —
-        // unless the user steered back to this device and nothing here has
-        // played since.
-        if monitor == nil, !staysLocal, let first = discoveredDevices.first {
-            beginMonitoring(first)
         }
     }
 
@@ -593,8 +578,8 @@ final class HandoverService {
     }
 
     /// Applies a remote command to the local player exactly as a local tap
-    /// would. Appends resolve their item ids against this device's server;
-    /// queue edits map the named entry ids back to offsets.
+    /// would. Appends and new listens resolve their item ids against this
+    /// device's server; queue edits map the named entry ids back to offsets.
     func apply(_ command: HandoverControl) async {
         guard let player else { return }
         switch command.action {
@@ -620,6 +605,13 @@ final class HandoverService {
             guard let ids = command.itemIds, let client,
                   let items = try? await client.tracks(byIds: ids), !items.isEmpty else { return }
             player.playNext(items)
+        case .playItems:
+            guard let ids = command.itemIds, let client,
+                  let items = try? await client.tracks(byIds: ids), !items.isEmpty else { return }
+            let source = command.source.flatMap { saved in
+                ItemType(rawValue: saved.type).map { BaseItemDto(id: saved.id, name: saved.name, type: $0) }
+            }
+            player.play(items, startAt: command.startIndex ?? 0, shuffled: command.shuffled ?? false, source: source)
         case .removeFromQueue:
             guard let entryIds = command.entryIds else { return }
             let wanted = Set(entryIds)
