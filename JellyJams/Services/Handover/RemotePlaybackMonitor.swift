@@ -246,6 +246,27 @@ final class RemotePlaybackMonitor: PlaybackSurface {
     func toggleInfiniteQueue() { send(HandoverControl(action: .toggleInfiniteQueue)) }
     func clearUpcoming() { send(HandoverControl(action: .clearUpcoming)) }
 
+    /// Starts a whole new listen on the source: the ids travel in order and
+    /// the source resolves them against its own server, the way an append
+    /// does. The audio-only filter and index remap mirror the local player's
+    /// own play, so the requested start position names the same track there.
+    func play(_ items: [BaseItemDto], startAt index: Int, shuffled: Bool, source: BaseItemDto?) {
+        let audio = items.enumerated().filter { $0.element.itemType == .audio || $0.element.itemType == nil }
+        let ids = audio.compactMap { $0.element.id }
+        guard !ids.isEmpty else { return }
+        let startIndex = audio.firstIndex { $0.offset == index } ?? 0
+        send(HandoverControl(
+            action: .playItems,
+            itemIds: ids,
+            startIndex: startIndex,
+            shuffled: shuffled,
+            source: source.flatMap { item in
+                guard let id = item.id, let type = item.itemType else { return nil }
+                return HandoverSource(id: id, type: type.rawValue, name: item.name)
+            }
+        ))
+    }
+
     func play(atQueueIndex index: Int) {
         guard queue.indices.contains(index) else { return }
         send(HandoverControl(action: .playAt, entryId: queue[index].id))
