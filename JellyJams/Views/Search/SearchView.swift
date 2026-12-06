@@ -2,7 +2,7 @@ import SwiftUI
 
 struct SearchView: View {
     @Environment(SessionStore.self) private var session
-    @Environment(PlayerController.self) private var player
+    @Environment(PlaybackRouter.self) private var playbackRouter
     @Environment(PreferencesStore.self) private var preferences
 
     @State private var query = ""
@@ -68,7 +68,7 @@ struct SearchView: View {
                             // Whole-row taps, like the songs below — see the note
                             // there for why this List keeps no selection model.
                             TrackRow(track: song, showArtwork: true, tapBehavior: .play) {
-                                player.play(results.lyricMatches, startAt: index)
+                                playbackRouter.surface.play(results.lyricMatches, startAt: index)
                             }
                         }
                     }
@@ -87,7 +87,7 @@ struct SearchView: View {
                             // model that would break the genres/artists/albums
                             // rows above them.
                             TrackRow(track: song, showArtwork: true, tapBehavior: .play) {
-                                player.play(results.songs, startAt: index)
+                                playbackRouter.surface.play(results.songs, startAt: index)
                             }
                         }
                     }
