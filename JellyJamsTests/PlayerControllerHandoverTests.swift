@@ -658,7 +658,7 @@ final class PlayerControllerHandoverTests: XCTestCase {
         XCTAssertNil(handover.monitor, "Only a menu pick starts monitoring, never the browse")
     }
 
-    /// A local listen (Siri, CarPlay) still ends an explicitly picked
+    /// A local listen (Siri) still ends an explicitly picked
     /// monitoring session — and when the listen ends, nothing resumes:
     /// the device is idle and its own again.
     func testALocalListenEndsMonitoringAndNothingResumesIt() throws {
