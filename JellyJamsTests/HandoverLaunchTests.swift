@@ -104,4 +104,47 @@ final class HandoverLaunchTests: XCTestCase {
         handover.endMonitoring()
         try await Task.sleep(for: .milliseconds(200))
     }
+
+    /// The advertisement carries the listen's identity in its TXT, so a
+    /// controller can remember "session x on device y" and resume following
+    /// after a relaunch. A second service in the same process — a different
+    /// install id — browses the first one's advertisement over the real
+    /// radios and reads the id back.
+    func testAdvertisementCarriesTheListenId() async throws {
+        let user = SessionStore.StoredUser(
+            id: "user-id",
+            name: "Tester",
+            serverURL: URL(string: "http://127.0.0.1:9")!,
+            serverName: nil
+        )
+        let player = PlayerController()
+        let handover = HandoverService(router: PlaybackRouter(player: player))
+        handover.configure(player: player, downloads: DownloadStore(), preferences: PreferencesStore())
+        player.configure(client: TestFixtures.offlineClient())
+        handover.configure(client: TestFixtures.offlineClient(), user: user, deviceInfo: TestFixtures.deviceInfo)
+        player.play([TestFixtures.item(id: "a")])
+
+        let observerPlayer = PlayerController()
+        let observer = HandoverService(router: PlaybackRouter(player: observerPlayer))
+        observer.configure(player: observerPlayer, downloads: DownloadStore(), preferences: PreferencesStore())
+        var observerInfo = TestFixtures.deviceInfo
+        observerInfo.deviceId = "observer-device"
+        observer.configure(client: TestFixtures.offlineClient(), user: user, deviceInfo: observerInfo)
+        observer.isForeground = true
+        observer.requestBrowsing()
+
+        let found = await awaitEventually(timeout: 10) {
+            observer.discoveredDevices.contains {
+                $0.id == TestFixtures.deviceInfo.deviceId && $0.sessionId == player.listenId.uuidString
+            }
+        }
+        XCTAssertTrue(found, "The browse must read the listen id from the advertisement's TXT")
+
+        handover.isForeground = false
+        observer.isForeground = false
+        player.clearQueue()
+        handover.endMonitoring()
+        observer.endMonitoring()
+        try await Task.sleep(for: .milliseconds(200))
+    }
 }

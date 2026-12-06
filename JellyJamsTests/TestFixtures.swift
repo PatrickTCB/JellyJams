@@ -97,12 +97,14 @@ enum TestFixtures {
     static func handoverDevice(
         id: String = "source-1",
         name: String = "Test iPhone",
+        sessionId: String? = nil,
         lastActive: Date = Date()
     ) -> HandoverDevice {
         HandoverDevice(
             id: id,
             name: name,
             deviceClass: "iphone",
+            sessionId: sessionId,
             endpoint: .hostPort(host: "127.0.0.1", port: 9),
             lastActive: lastActive
         )
@@ -118,7 +120,8 @@ enum TestFixtures {
         positionAsOf: Double = Date().timeIntervalSince1970,
         isPlaying: Bool = true,
         duration: Double = 200,
-        infiniteQueueEnabled: Bool? = nil
+        infiniteQueueEnabled: Bool? = nil,
+        listenId: UUID? = nil
     ) -> HandoverSnapshot {
         let ids = entryIDs ?? queueIDs.map { _ in UUID() }
         return HandoverSnapshot(
@@ -143,6 +146,7 @@ enum TestFixtures {
             repeatMode: .repeatNone,
             infiniteQueueEnabled: infiniteQueueEnabled,
             playSessionId: "play-session",
+            listenId: listenId,
             source: nil,
             currentTitle: queueIDs.first,
             currentArtist: "Test Artist"

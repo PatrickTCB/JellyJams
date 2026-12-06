@@ -42,6 +42,19 @@ final class HandoverWireTests: XCTestCase {
         }
     }
 
+    /// The listen id rides the snapshot: present and absent both survive the
+    /// wire, the absent case being what a source built before listens had
+    /// identities answers — additive, so no protocol version bump.
+    func testListenIdSurvivesTheWire() throws {
+        let ids: [UUID?] = [UUID(), nil]
+        for id in ids {
+            let snapshot = TestFixtures.handoverSnapshot(listenId: id)
+            let data = try JSONEncoder().encode(snapshot)
+            let decoded = try JSONDecoder().decode(HandoverSnapshot.self, from: data)
+            XCTAssertEqual(decoded.listenId, id)
+        }
+    }
+
     func testControlCommandRoundTrips() throws {
         let entryId = UUID()
         let commands = [
