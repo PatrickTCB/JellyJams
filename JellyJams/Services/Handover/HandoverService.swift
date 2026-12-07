@@ -143,9 +143,10 @@ final class HandoverService {
     /// Bumped on every local state change so monitors can tell something
     /// happened between their five-second polls.
     @ObservationIgnored private var seq = 0
-    /// Holds off reconciliation while a takeover is landing: between the
-    /// monitor ending and the adopted queue arriving there is a moment with
-    /// neither, and the reconciler must not act on it.
+    /// Holds off reconciliation while a takeover is landing: the monitor
+    /// stays up until the adopted queue arrives, and the reconciler must not
+    /// act on the moment with both — ending the monitor is the takeover's
+    /// call, once it knows whether the listen landed.
     @ObservationIgnored private var isTakingOver = false
 
     #if !os(tvOS)
@@ -447,19 +448,37 @@ final class HandoverService {
     }
 
     /// "Move playback session here": the source answers its exact position
-    /// and pauses; this device adopts the listen and becomes the player.
+    /// and pauses; this device adopts the listen and becomes the player. A
+    /// listen that can't land here leaves this device following the source,
+    /// which is put back to playing if it was.
     func movePlaybackHere() {
         guard let monitor, let player else { return }
         Task {
             guard let snapshot = await monitor.takeOver() else { return }
-            isTakingOver = true
+            let landed = await adopt(snapshot, into: player)
+            if !landed {
+                handoverLogger.error("[Handoff] Move here did not land: none of the source's queue resolved here")
+                monitor.takeoverDidNotLand(resumingSource: snapshot.isPlaying)
+            }
+        }
+    }
+
+    /// Lands a listen its source has already paused and handed over. Any
+    /// monitor stays up until the adopted queue is in place, so a listen
+    /// that can't land here — none of its tracks resolve against this
+    /// device's server — leaves this device where it was. Answers whether
+    /// the listen landed.
+    private func adopt(_ snapshot: HandoverSnapshot, into player: PlayerController) async -> Bool {
+        isTakingOver = true
+        let landed = await player.takeOver(snapshot)
+        isTakingOver = false
+        if landed {
             endMonitoring()
-            await player.takeOver(snapshot)
-            isTakingOver = false
             // This device is the player now; there is no session to resume.
             forgetRememberedMonitor()
-            reconcileMonitoring()
         }
+        reconcileMonitoring()
+        return landed
     }
 
     func endMonitoring() {
@@ -473,7 +492,9 @@ final class HandoverService {
     /// adopt its live listen with `POST /takeover`. Returns false when the
     /// source is a different account, this build cannot seal a credential,
     /// the source cannot be found in time, or the takeover fails — there is
-    /// no further fallback, so the app simply stays where it opened.
+    /// no further fallback, so the app simply stays where it opened. A
+    /// source that paused to hand over a listen that then couldn't land
+    /// here is put back to playing.
     func continueHandoff(_ payload: PlaybackHandoff.HandoverPayload) async -> Bool {
         handoverLogger.notice("[Handoff] continueHandoff: payload fp=\(payload.fingerprint, privacy: .public) instance=\(payload.instance, privacy: .public); local fp=\(self.fingerprint ?? "nil", privacy: .public) instance=\(self.instanceId ?? "nil", privacy: .public)")
         guard let fingerprint, payload.fingerprint == fingerprint,
@@ -511,17 +532,31 @@ final class HandoverService {
             }
             let snapshot = try JSONDecoder().decode(HandoverSnapshot.self, from: response.body)
             handoverLogger.notice("[Handoff] Adopting snapshot: title=\(snapshot.currentTitle ?? "nil", privacy: .public) t=\(snapshot.currentTime, privacy: .public) playing=\(snapshot.isPlaying, privacy: .public)")
-            isTakingOver = true
-            endMonitoring()
-            await player.takeOver(snapshot)
-            isTakingOver = false
+            guard await adopt(snapshot, into: player) else {
+                handoverLogger.error("[Handoff] Takeover did not land: none of the source's queue resolved here")
+                if snapshot.isPlaying { await resumeSource(at: device.endpoint, token: token) }
+                return false
+            }
             handoverLogger.notice("[Handoff] Takeover landed: currentItem=\(player.currentItem != nil, privacy: .public) isPlaying=\(player.isPlaying, privacy: .public)")
-            forgetRememberedMonitor()
-            reconcileMonitoring()
             return true
         } catch {
             handoverLogger.error("[Handoff] /takeover failed: \(String(describing: error), privacy: .public)")
             return false
+        }
+    }
+
+    /// Puts back a source that paused to hand its listen over, when the
+    /// listen then couldn't land here. Best-effort: the source's own
+    /// controls remain the fallback.
+    private func resumeSource(at endpoint: NWEndpoint, token: String) async {
+        do {
+            let body = try JSONEncoder().encode(HandoverControl(action: .play))
+            let response = try await HandoverHTTPClient.post(endpoint: endpoint, path: "/control", token: token, body: body)
+            if response.status != 204 {
+                handoverLogger.error("[Handoff] Source refused to resume: status=\(response.status, privacy: .public)")
+            }
+        } catch {
+            handoverLogger.error("[Handoff] Could not resume the source: \(String(describing: error), privacy: .public)")
         }
     }
 

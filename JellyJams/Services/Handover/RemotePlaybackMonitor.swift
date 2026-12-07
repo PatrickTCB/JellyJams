@@ -214,8 +214,8 @@ final class RemotePlaybackMonitor: PlaybackSurface {
 
     /// Asks the source to hand the listen over. On success the source has
     /// paused and answered its exact position; the caller adopts the
-    /// snapshot and ends monitoring. On failure the monitor stays up and
-    /// ``errorMessage`` says why.
+    /// snapshot and, once it lands, ends monitoring. On failure the monitor
+    /// stays up and ``errorMessage`` says why.
     func takeOver() async -> HandoverSnapshot? {
         do {
             let response = try await HandoverHTTPClient.post(
@@ -235,6 +235,14 @@ final class RemotePlaybackMonitor: PlaybackSurface {
     }
 
     func dismissError() { errorMessage = nil }
+
+    /// The source answered a takeover and paused, but its listen couldn't
+    /// land here. The monitor carries on following, says why, and puts the
+    /// source back to playing when it was.
+    func takeoverDidNotLand(resumingSource: Bool) {
+        errorMessage = "Couldn’t move playback here. None of the songs in the queue could be loaded on this device."
+        if resumingSource { send(HandoverControl(action: .play)) }
+    }
 
     // MARK: - Remote control (POST /control)
 
