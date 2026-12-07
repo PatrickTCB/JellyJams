@@ -424,7 +424,7 @@ final class PlayerController {
         guard !state.queue.isEmpty else { return }
 
         Task {
-            await rehydrateQueue(from: state, client: client)
+            _ = await rehydrateQueue(from: state, client: client)
         }
         #endif
     }
@@ -433,11 +433,15 @@ final class PlayerController {
     /// launch restore (the persisted state, which must never replace a queue
     /// the user already started) and handover takeover (`replacing: true`,
     /// where adopting the other device's listen is the whole point).
+    ///
+    /// Answers whether the saved queue landed. False when not one of its
+    /// tracks resolved — the player is left exactly as it was — or when a
+    /// launch restore found a newer queue already in its place.
     private func rehydrateQueue(
         from state: PlaybackState,
         client: JellyfinService,
         replacing: Bool = false
-    ) async {
+    ) async -> Bool {
         let savedIDs = state.queue.map(\.itemId)
         var seen = Set<String>()
         let uniqueIDs = savedIDs.filter { !$0.isEmpty && seen.insert($0).inserted }
@@ -460,7 +464,7 @@ final class PlayerController {
         let restored = Self.restoredQueue(savedIDs, currentIndex: state.currentIndex, resolving: itemsByID)
         guard !restored.items.isEmpty else {
             if !replacing { UserDefaults.standard.removeObject(forKey: playbackStateKey) }
-            return
+            return false
         }
         // A queue that appeared while the saved state was being fetched belongs
         // to something newer — playback the user started before the fetch
@@ -470,7 +474,7 @@ final class PlayerController {
         if !replacing {
             guard queue.isEmpty else {
                 UserDefaults.standard.removeObject(forKey: playbackStateKey)
-                return
+                return false
             }
         }
 
@@ -512,6 +516,7 @@ final class PlayerController {
         }
 
         if !replacing { UserDefaults.standard.removeObject(forKey: playbackStateKey) }
+        return true
     }
 
     /// What a saved queue restores to: the saved tracks the lookup could
@@ -605,12 +610,15 @@ final class PlayerController {
     /// Adopts a listen handed over from another device, replacing whatever
     /// is queued — the same replacement semantics as playing another album.
     /// Plays when the source was playing; stays paused at the handover
-    /// position when it was not. Async so the caller can hold off its own
-    /// session bookkeeping until the adopted queue has actually landed.
+    /// position when it was not. When none of the snapshot's tracks resolve
+    /// here, the player is left as it was: resuming would start whatever was
+    /// already loaded, not the listen handed over. Async so the caller can
+    /// hold off its own session bookkeeping until the adopted queue has
+    /// actually landed.
     func takeOver(_ snapshot: HandoverSnapshot) async {
         guard let client else { return }
         let state = PlaybackState(snapshot)
-        await rehydrateQueue(from: state, client: client, replacing: true)
+        guard await rehydrateQueue(from: state, client: client, replacing: true) else { return }
         if snapshot.isPlaying { resume() }
     }
 
