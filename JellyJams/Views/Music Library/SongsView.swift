@@ -58,9 +58,11 @@ struct SongsView: View {
     @ViewBuilder private var container: some View {
         // Resolved once: `TrackEntry.rows` and `selectedTracks` re-derive the
         // whole list, and a `TrackRow` call naming them inside the `ForEach`
-        // would do that work once per row.
+        // would do that work once per row. `items` is built from `entries`
+        // rather than `model.items` so each row's index lines up with the
+        // list it plays, even if an id-less item was dropped.
         let entries = TrackEntry.rows(model.items)
-        let items = model.items
+        let items = entries.map(\.item)
         let selected = selectedTracks
         #if os(tvOS)
         ScrollView {

@@ -126,9 +126,11 @@ struct FavouritesView: View {
     /// keep the List and its selection machinery.
     @ViewBuilder private var songsContainer: some View {
         // Resolved once; naming the computed properties inside the `ForEach`
-        // would re-derive them per row.
+        // would re-derive them per row. `items` is built from `entries`
+        // rather than `songs.items` so each row's index lines up with the
+        // list it plays, even if an id-less item was dropped.
         let entries = TrackEntry.rows(songs.items)
-        let items = songs.items
+        let items = entries.map(\.item)
         let selected = selectedSongs
         #if os(tvOS)
         ScrollView {
