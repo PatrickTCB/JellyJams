@@ -53,7 +53,6 @@ struct HandoverDevicesPicker: View {
         VStack(spacing: 0) {
             nowPlaying
                 .padding()
-            Divider()
             devices
         }
         #if os(tvOS)
@@ -108,31 +107,33 @@ struct HandoverDevicesPicker: View {
 
     private var devices: some View {
         List {
-            Section("Devices") {
-                // This device's own session: lit from its local player,
-                // which an active monitor has ditched.
-                deviceRow(
-                    name: handover.effectiveDeviceName,
-                    symbol: HandoverIdentity.symbol(for: HandoverIdentity.deviceClass),
-                    subtitle: Self.subtitle(title: player.currentItem?.displayName, artist: player.currentItem?.subtitleArtist),
-                    isCurrent: handover.monitor == nil
-                ) {
-                    handover.returnToLocal()
-                }
+            // This device's own session: lit from its local player,
+            // which an active monitor has ditched.
+            deviceRow(
+                name: handover.effectiveDeviceName,
+                symbol: HandoverIdentity.symbol(for: HandoverIdentity.deviceClass),
+                subtitle: Self.subtitle(title: player.currentItem?.displayName, artist: player.currentItem?.subtitleArtist),
+                isCurrent: handover.monitor == nil
+            ) {
+                handover.returnToLocal()
+            }
 
-                ForEach(handover.discoveredDevices) { device in
-                    deviceRow(
-                        name: device.name,
-                        symbol: device.symbolName,
-                        subtitle: device.previewSubtitle,
-                        isCurrent: handover.monitor?.device.id == device.id
-                    ) {
-                        handover.select(device)
-                    }
+            ForEach(handover.discoveredDevices) { device in
+                deviceRow(
+                    name: device.name,
+                    symbol: device.symbolName,
+                    subtitle: device.previewSubtitle,
+                    isCurrent: handover.monitor?.device.id == device.id
+                ) {
+                    handover.select(device)
                 }
             }
         }
-        #if os(macOS)
+        #if os(iOS)
+        // Full-width rows with full-width separators, like the system
+        // route picker's list.
+        .listStyle(.plain)
+        #elseif os(macOS)
         .listStyle(.inset)
         #endif
         .refreshable { await refresh() }
