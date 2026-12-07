@@ -200,11 +200,6 @@ final class HandoverControlTests: XCTestCase {
 
     // MARK: - Monitor encodes actions
 
-    private actor ControlRecorder {
-        var commands: [HandoverControl] = []
-        func record(_ command: HandoverControl) { commands.append(command) }
-    }
-
     private func startRecordingSource() async throws -> (HandoverDevice, ControlRecorder) {
         let recorder = ControlRecorder()
         let snapshot = TestFixtures.handoverSnapshot(queueIDs: ["a", "b", "c"])

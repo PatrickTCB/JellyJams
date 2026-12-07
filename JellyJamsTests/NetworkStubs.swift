@@ -158,6 +158,12 @@ final class RequestRecorder: @unchecked Sendable {
     }
 }
 
+/// Collects the `POST /control` commands a stand-in handover source receives.
+actor ControlRecorder {
+    var commands: [HandoverControl] = []
+    func record(_ command: HandoverControl) { commands.append(command) }
+}
+
 let emptyItemsPayload = Data(#"{"Items":[],"TotalRecordCount":0,"StartIndex":0}"#.utf8)
 
 /// Builds an items payload from `(id, type)` pairs. The name matches the id, so

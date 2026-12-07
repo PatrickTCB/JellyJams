@@ -192,5 +192,65 @@ final class HandoffContinuationTests: XCTestCase {
         player.clearQueue()
         try await Task.sleep(for: .milliseconds(200))
     }
+
+    /// A continuation whose listen can't land here — none of its tracks
+    /// resolve against this device's server — fails and leaves this device
+    /// as it was, and puts the source back to playing: it paused to hand
+    /// over, and nothing took its place.
+    func testAContinuationThatCannotLandPutsTheSourceBack() async throws {
+        let snapshot = TestFixtures.handoverSnapshot(queueIDs: ["a", "b"], isPlaying: true)
+        let commands = ControlRecorder()
+        let source = HandoverHTTPServer { request in
+            switch (request.method, request.path) {
+            case ("POST", "/takeover"):
+                guard let data = try? JSONEncoder().encode(snapshot) else { return .serviceUnavailable }
+                return .json(data)
+            case ("POST", "/control"):
+                if let command = try? JSONDecoder().decode(HandoverControl.self, from: request.body) {
+                    await commands.record(command)
+                }
+                return HandoverHTTPServer.Response(status: 204, body: Data())
+            default:
+                return .notFound
+            }
+        }
+        let port = try await source.start()
+        defer { source.stop() }
+        // This device's server knows none of the source's tracks.
+        URLProtocolStub.handler = { request in
+            (try emptyResponse(for: request, statusCode: 200), emptyItemsPayload)
+        }
+        let player = PlayerController()
+        player.configure(client: TestFixtures.stubbedClient())
+        let handover = HandoverService(router: PlaybackRouter(player: player))
+        handover.configure(player: player, downloads: DownloadStore(), preferences: PreferencesStore())
+        let user = SessionStore.StoredUser(
+            id: "user-id",
+            name: "Tester",
+            serverURL: URL(string: "https://example.com/jellyfin")!,
+            serverName: nil
+        )
+        handover.configure(client: TestFixtures.stubbedClient(), user: user, deviceInfo: TestFixtures.deviceInfo)
+        handover.publish(discovered: [HandoverDevice(
+            id: "source-1",
+            name: "Test iPhone",
+            deviceClass: "iphone",
+            endpoint: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!),
+            lastActive: Date()
+        )])
+
+        let moved = await handover.continueHandoff(PlaybackHandoff.HandoverPayload(
+            fingerprint: HandoverIdentity.fingerprint(userId: user.id, serverURL: user.serverURL),
+            instance: "source-1"
+        ))
+
+        XCTAssertFalse(moved, "Nothing landed, so the continuation failed")
+        XCTAssertTrue(player.queue.isEmpty)
+        let actions = await commands.commands.map(\.action)
+        XCTAssertEqual(actions, [.play], "The source paused to hand over; it must play again")
+
+        handover.isForeground = false
+        try await Task.sleep(for: .milliseconds(200))
+    }
 }
 #endif

@@ -413,6 +413,65 @@ final class HandoverResumeTests: XCTestCase {
         XCTAssertEqual(player.listenId, listen, "The adopted listen keeps its identity")
     }
 
+    /// A move whose listen can't land here — none of its tracks resolve
+    /// against this device's server — must leave this device following the
+    /// source, memory and all, and put the source back to playing: it paused
+    /// to hand over, and nothing took its place.
+    func testATakeoverThatCannotLandKeepsFollowingTheSource() async throws {
+        let listen = UUID()
+        let snapshot = TestFixtures.handoverSnapshot(queueIDs: ["a", "b"], isPlaying: true, listenId: listen)
+        let commands = ControlRecorder()
+        let source = HandoverHTTPServer { request in
+            switch (request.method, request.path) {
+            case ("GET", "/session"), ("POST", "/takeover"):
+                guard let data = try? JSONEncoder().encode(snapshot) else { return .serviceUnavailable }
+                return .json(data)
+            case ("POST", "/control"):
+                if let command = try? JSONDecoder().decode(HandoverControl.self, from: request.body) {
+                    await commands.record(command)
+                }
+                return HandoverHTTPServer.Response(status: 204, body: Data())
+            default:
+                return .notFound
+            }
+        }
+        let port = try await source.start()
+        defer { source.stop() }
+        // This device's server knows none of the source's tracks.
+        URLProtocolStub.handler = { request in
+            (try emptyResponse(for: request, statusCode: 200), emptyItemsPayload)
+        }
+
+        let player = PlayerController()
+        player.configure(client: TestFixtures.stubbedClient())
+        let handover = makeHandover(
+            player: player,
+            router: PlaybackRouter(player: player),
+            client: TestFixtures.stubbedClient()
+        )
+        let device = HandoverDevice(
+            id: "source-1",
+            name: "Test iPhone",
+            deviceClass: "iphone",
+            sessionId: listen.uuidString,
+            endpoint: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!),
+            lastActive: Date()
+        )
+        handover.publish(discovered: [device])
+        handover.select(device)
+
+        handover.movePlaybackHere()
+
+        let resumed = await awaitEventually { await commands.commands.map(\.action).contains(.play) }
+        XCTAssertTrue(resumed, "The source paused to hand over; with nothing landed here it must play again")
+        XCTAssertNotNil(handover.monitor, "Still following the source")
+        XCTAssertNotNil(handover.monitor?.errorMessage, "The move that didn't happen says why")
+        XCTAssertNotNil(handover.rememberedMonitor, "The followed session is still the one to resume")
+        XCTAssertNil(player.currentItem)
+
+        handover.endMonitoring()
+    }
+
     // MARK: - The listen's identity
 
     func testListenIdSurvivesTrackAdvancesButNotANewListen() {
@@ -445,8 +504,9 @@ final class HandoverResumeTests: XCTestCase {
         player.configure(client: TestFixtures.stubbedClient())
         let listen = UUID()
 
-        await player.takeOver(TestFixtures.handoverSnapshot(queueIDs: ["a"], listenId: listen))
+        let adopted = await player.takeOver(TestFixtures.handoverSnapshot(queueIDs: ["a"], listenId: listen))
 
+        XCTAssertTrue(adopted)
         XCTAssertEqual(player.listenId, listen)
     }
 

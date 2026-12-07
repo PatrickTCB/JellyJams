@@ -873,6 +873,82 @@ final class PlayerQueueTests: XCTestCase {
         XCTAssertEqual(recorder.count(forPath: "/extend-queue"), 2, "The new queue asked for its own extension")
     }
 
+    /// Clear Upcoming is the listener ending the listen after this track on
+    /// purpose. The removal leaves the queue short, which used to ask
+    /// Infinite Queue for more straight away — refilling what was just
+    /// cleared.
+    func testClearingUpcomingIsNotRefilled() async throws {
+        let recorder = RequestRecorder()
+        stubExtension(newTrackIDs: ["x1", "x2"], recorder: recorder)
+        let player = makeInfinitePlayer(
+            preferences: makePreferences(infiniteQueueEnabled: true),
+            extender: makeExtender()
+        )
+        player.play((1 ... 6).map { TestFixtures.item(id: "s\($0)") }, startAt: 0)
+
+        player.clearUpcoming()
+
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(ids(player), ["s1"])
+        XCTAssertTrue(recorder.all.isEmpty)
+    }
+
+    /// The same clear with an extension already in flight: its answer is
+    /// dropped, and dropping it must not ask again on the cleared listen's
+    /// behalf.
+    func testClearingUpcomingMidExtensionIsNotRefilled() async throws {
+        let recorder = RequestRecorder()
+        stubExtension(newTrackIDs: ["x1", "x2"], recorder: recorder, backendDelay: 0.3)
+        let player = makeInfinitePlayer(
+            preferences: makePreferences(infiniteQueueEnabled: true),
+            extender: makeExtender()
+        )
+        player.play((1 ... 4).map { TestFixtures.item(id: "s\($0)") }, startAt: 2)
+        try await Task.sleep(for: .milliseconds(50))
+
+        player.clearUpcoming()
+
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(ids(player), ["s1", "s2", "s3"])
+        XCTAssertEqual(recorder.count(forPath: "/extend-queue"), 1, "The in-flight request was made; nothing asked again")
+    }
+
+    /// Lengthening a cleared listen hands it back to Infinite Queue: a track
+    /// played next still leaves it short, so it tops up at once.
+    func testAddingTracksAfterClearingUpcomingResumesInfiniteQueue() async throws {
+        let recorder = RequestRecorder()
+        stubExtension(newTrackIDs: ["x1", "x2"], recorder: recorder)
+        let player = makeInfinitePlayer(
+            preferences: makePreferences(infiniteQueueEnabled: true),
+            extender: makeExtender()
+        )
+        player.play((1 ... 6).map { TestFixtures.item(id: "s\($0)") }, startAt: 0)
+        player.clearUpcoming()
+
+        player.playNext([TestFixtures.item(id: "n1")])
+
+        try await waitForQueueCount(player, 4)
+        XCTAssertEqual(ids(player), ["s1", "n1", "x1", "x2"])
+    }
+
+    /// Flipping the switch asks afresh, even of a cleared listen.
+    func testFlippingInfiniteQueueAfterClearingUpcomingTopsUpAgain() async throws {
+        let recorder = RequestRecorder()
+        stubExtension(newTrackIDs: ["x1", "x2"], recorder: recorder)
+        let preferences = makePreferences(infiniteQueueEnabled: true)
+        let player = makeInfinitePlayer(preferences: preferences, extender: makeExtender())
+        player.play((1 ... 6).map { TestFixtures.item(id: "s\($0)") }, startAt: 0)
+        player.clearUpcoming()
+        try await Task.sleep(for: .milliseconds(50))
+
+        preferences.infiniteQueueEnabled = false
+        try await Task.sleep(for: .milliseconds(50))
+        preferences.infiniteQueueEnabled = true
+
+        try await waitForQueueCount(player, 3)
+        XCTAssertEqual(ids(player), ["s1", "x1", "x2"])
+    }
+
     // MARK: - Restoring a saved queue
 
     private func lookup(_ ids: [String]) -> [String: BaseItemDto] {

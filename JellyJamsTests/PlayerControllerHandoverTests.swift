@@ -97,8 +97,9 @@ final class PlayerControllerHandoverTests: XCTestCase {
             currentTime: 42,
             isPlaying: false
         )
-        await player.takeOver(snapshot)
+        let adopted = await player.takeOver(snapshot)
 
+        XCTAssertTrue(adopted)
         XCTAssertEqual(player.queue.compactMap(\.item.id), ["a", "b"])
         XCTAssertEqual(player.queue.map(\.id), entryIDs)
         XCTAssertEqual(player.currentIndex, 1)
@@ -113,7 +114,8 @@ final class PlayerControllerHandoverTests: XCTestCase {
         let player = PlayerController()
         player.configure(client: TestFixtures.stubbedClient())
 
-        await player.takeOver(TestFixtures.handoverSnapshot(queueIDs: ["a"], isPlaying: true))
+        let adopted = await player.takeOver(TestFixtures.handoverSnapshot(queueIDs: ["a"], isPlaying: true))
+        XCTAssertTrue(adopted)
         XCTAssertTrue(player.isPlaying)
     }
 
@@ -129,8 +131,9 @@ final class PlayerControllerHandoverTests: XCTestCase {
         player.play([TestFixtures.item(id: "local")])
         player.pause()
 
-        await player.takeOver(TestFixtures.handoverSnapshot(queueIDs: ["a", "b"], isPlaying: true))
+        let adopted = await player.takeOver(TestFixtures.handoverSnapshot(queueIDs: ["a", "b"], isPlaying: true))
 
+        XCTAssertFalse(adopted, "The caller must learn nothing landed: the source is still paused")
         XCTAssertFalse(player.isPlaying, "Nothing was adopted, so nothing may start playing")
         XCTAssertEqual(player.queue.compactMap(\.item.id), ["local"], "A failed takeover replaces nothing")
     }
@@ -168,13 +171,14 @@ final class PlayerControllerHandoverTests: XCTestCase {
         player.configure(downloads: store)
         defer { player.clearQueue() }
 
-        await player.takeOver(TestFixtures.handoverSnapshot(
+        let adopted = await player.takeOver(TestFixtures.handoverSnapshot(
             queueIDs: ["a"],
             currentIndex: 0,
             currentTime: 20,
             isPlaying: true,
             duration: 60
         ))
+        XCTAssertTrue(adopted)
 
         // Let the item become ready and play a little; the precise snapshot
         // reads the AVPlayer itself, not the clock.
@@ -206,13 +210,14 @@ final class PlayerControllerHandoverTests: XCTestCase {
         player.configure(client: client)
         defer { player.clearQueue() }
 
-        await player.takeOver(TestFixtures.handoverSnapshot(
+        let adopted = await player.takeOver(TestFixtures.handoverSnapshot(
             queueIDs: ["a"],
             currentIndex: 0,
             currentTime: 20,
             isPlaying: true,
             duration: 60
         ))
+        XCTAssertTrue(adopted)
 
         // Let the remote item become ready and play a little; the precise
         // snapshot reads the AVPlayer itself, not the clock.
@@ -361,7 +366,7 @@ final class PlayerControllerHandoverTests: XCTestCase {
         let player = PlayerController()
         player.configure(client: client)
         defer { player.clearQueue() }
-        await player.takeOver(TestFixtures.handoverSnapshot(
+        _ = await player.takeOver(TestFixtures.handoverSnapshot(
             queueIDs: ["a"], currentIndex: 0, currentTime: 20, isPlaying: true, duration: 60
         ))
         try await Task.sleep(for: .seconds(3))
@@ -414,7 +419,7 @@ final class PlayerControllerHandoverTests: XCTestCase {
             print("[DEBUG-m3x9] pre-takeover t=\(i): precise=\(player.handoverSnapshot(precise: true)?.currentTime ?? -1) clock=\(player.clock.currentTime) duration=\(player.clock.duration) isPlaying=\(player.isPlaying) error=\(player.errorMessage ?? "nil")")
         }
 
-        await player.takeOver(TestFixtures.handoverSnapshot(
+        _ = await player.takeOver(TestFixtures.handoverSnapshot(
             queueIDs: ["a"], currentIndex: 0, currentTime: 20, isPlaying: true, duration: 60
         ))
         for i in 1 ... 3 {
@@ -442,9 +447,10 @@ final class PlayerControllerHandoverTests: XCTestCase {
         defer { player.clearQueue() }
 
         let mark = Date()
-        await player.takeOver(TestFixtures.handoverSnapshot(
+        let adopted = await player.takeOver(TestFixtures.handoverSnapshot(
             queueIDs: ["a"], currentIndex: 0, currentTime: 30, isPlaying: true, duration: 60
         ))
+        XCTAssertTrue(adopted)
         // Let the remote item become ready and play a little.
         try await Task.sleep(for: .seconds(3))
         XCTAssertEqual(player.clock.duration, 60, accuracy: 1, "The FLAC item must actually load and play")
