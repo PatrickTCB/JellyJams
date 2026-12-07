@@ -9,7 +9,6 @@ import UIKit
 /// shuffle/repeat controls, plus access to the queue.
 struct PlayerView: View {
     @Environment(SessionStore.self) private var session
-    @Environment(PlayerController.self) private var player
     @Environment(PlaybackRouter.self) private var playbackRouter
     @Environment(HandoverService.self) private var handover
     @Environment(DownloadStore.self) private var downloads
@@ -348,11 +347,9 @@ struct PlayerView: View {
     private var secondaryButtons: some View {
         HStack(spacing: 24) {
             #if os(iOS)
-            // AirPlay routes this device's own audio, so it belongs to a
-            // local session — playing or paused.
-            if player.currentItem != nil {
-                AirPlayPicker()
-            }
+            // AirPlay routes this device's own audio session, so the picker
+            // is mobile-only; it stands up whether or not something is playing.
+            AirPlayPicker()
             #endif
 
             // Handover: always shown, since this device is always listed.
