@@ -117,6 +117,24 @@ final class PlayerControllerHandoverTests: XCTestCase {
         XCTAssertTrue(player.isPlaying)
     }
 
+    /// A takeover that resolves none of the handed-over queue must leave this
+    /// device's own listen alone. The source has already paused for the
+    /// handover, so resuming whatever was loaded here plays the wrong music.
+    func testATakeoverThatResolvesNothingLeavesTheLocalListenAlone() async throws {
+        URLProtocolStub.handler = { request in
+            (try emptyResponse(for: request, statusCode: 200), emptyItemsPayload)
+        }
+        let player = PlayerController()
+        player.configure(client: TestFixtures.stubbedClient())
+        player.play([TestFixtures.item(id: "local")])
+        player.pause()
+
+        await player.takeOver(TestFixtures.handoverSnapshot(queueIDs: ["a", "b"], isPlaying: true))
+
+        XCTAssertFalse(player.isPlaying, "Nothing was adopted, so nothing may start playing")
+        XCTAssertEqual(player.queue.compactMap(\.item.id), ["local"], "A failed takeover replaces nothing")
+    }
+
     /// The takeover must resume the *audio*, not just the scrubber. With a
     /// real playable file behind the track, the AVPlayer's own position after
     /// the takeover is the handover position. Asserting only `clock.currentTime`
