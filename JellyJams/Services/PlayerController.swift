@@ -500,6 +500,9 @@ final class PlayerController {
         isShuffled = state.isShuffled
         repeatMode = state.repeatMode
         playSessionId = state.playSessionId
+        // Have to set the original queue to nil, as there's no way
+        // to know what it is.
+        originalQueue = nil
         // The listen keeps its identity across a restore — a controller
         // remembering this device's session still finds it after a relaunch.
         // A takeover carries the source's id the same way; a state saved
