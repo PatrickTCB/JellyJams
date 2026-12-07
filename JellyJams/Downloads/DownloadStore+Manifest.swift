@@ -172,6 +172,9 @@ extension DownloadStore {
     }
 
     func loadManifest() {
+        // However the read goes: a manifest that is missing or won't read is
+        // exactly when the folder holds files no record names.
+        defer { noteUnrecordedFiles() }
         let data: Data
         do {
             data = try Data(contentsOf: manifestURL)

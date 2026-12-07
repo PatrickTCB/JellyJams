@@ -737,10 +737,13 @@ extension DownloadStore {
                 )
                 // The transfer died before its cover was fetched, and a
                 // resumed batch only references artwork that already exists:
-                // pull the cover the way `downloadOne` would have.
+                // pull the cover the way `downloadOne` would have. No batch
+                // owns this fetch, so it is held where a wipe can cancel it.
                 if let client, let pair = Self.artworkPair(for: track) {
-                    Task {
+                    let token = UUID()
+                    adoptedArtworkTasks[token] = Task {
                         await self.downloadArtwork(ownerID: pair.owner, imageTag: pair.tag, holderID: id, via: client)
+                        self.adoptedArtworkTasks[token] = nil
                     }
                 }
             }

@@ -51,6 +51,14 @@ extension DownloadStore {
             + artworkEntries.values.reduce(0) { $0 + ($1.fileSize ?? 0) }
     }
 
+    /// Whether "Delete All" has nothing to delete. A running download counts —
+    /// deleting everything cancels it — and so does every file on disk,
+    /// recorded or not: the wipe reclaims files no record names too.
+    var isEmpty: Bool {
+        batches.isEmpty && entries.isEmpty && playlists.isEmpty
+            && artworkEntries.isEmpty && !hasUnrecordedFiles
+    }
+
     /// The bytes one downloaded item's files occupy: the songs on disk saved
     /// for it plus the artwork they resolve to. A plain song counts only its
     /// own file — a cover belongs to its album. A song shared with another

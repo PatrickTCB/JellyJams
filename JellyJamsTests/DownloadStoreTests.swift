@@ -1680,6 +1680,7 @@ final class DownloadStoreTests: XCTestCase {
         store.configure(client: TestFixtures.stubbedClient())
 
         store.download(albumStub(id: "album", artist: "Artist"))
+        XCTAssertFalse(store.isEmpty, "A download still on its way is Delete All's to cancel")
         for _ in 0 ..< 200 {
             if store.entries["t1"] != nil { break }
             try await Task.sleep(for: .milliseconds(5))
@@ -1690,6 +1691,7 @@ final class DownloadStoreTests: XCTestCase {
 
         XCTAssertTrue(store.batches.isEmpty, "The running batch is gone immediately")
         XCTAssertTrue(store.entries.isEmpty)
+        XCTAssertTrue(store.isEmpty, "Nothing is left to offer Delete All for")
         try await Task.sleep(for: .milliseconds(600))
         XCTAssertTrue(store.entries.isEmpty, "The cancelled transfer's song does not resurrect")
         XCTAssertNil(store.errorMessage, "A cancelled download is not an error")
@@ -2673,6 +2675,40 @@ final class DownloadStoreTests: XCTestCase {
         XCTAssertNotNil(store.entries["t1"], "The song downloads rather than waiting on a transfer nothing will deliver")
     }
 
+    /// The cover an adopted song sends for — the one transfer no batch owns —
+    /// is cancelled by "Delete All" like every other: it can't land after the
+    /// wipe and leave behind a picture no song holds.
+    func testRemoveAllCancelsTheCoverAnAdoptedSongSentFor() async throws {
+        URLProtocolStub.handler = { request in
+            (try emptyResponse(for: request, statusCode: 200), Data("jpeg".utf8))
+        }
+        URLProtocolStub.responseDelay = { request in
+            request.url?.path.contains("/Images/") == true ? 0.3 : 0
+        }
+        let directory = newTestDirectory()
+        let track = BaseItemDto(albumID: "al1", albumPrimaryImageTag: "cover", id: "t1", name: "t1", type: .audio)
+        try seedManifest(in: directory, pendingTransfers: [
+            "audio|t1": .audio(track: track, filename: "t1.mp3", source: "al1", batchId: "al1", albumSongCount: nil, artistKeys: []),
+        ])
+        let store = DownloadStore(directory: directory, session: try stubbedSession())
+        store.configure(client: TestFixtures.stubbedClient())
+
+        store.adoptOrphanedTransfer(delivery(of: "audio|t1", file: try parkedFile()))
+        XCTAssertNotNil(store.entries["t1"], "The kept song is filed")
+        let coverKey = DownloadStore.artworkTransferKey(ownerID: "al1", tag: "cover")
+        for _ in 0 ..< 200 {
+            if store.pendingTransfers[coverKey] != nil { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertNotNil(store.pendingTransfers[coverKey], "Its cover is on its way")
+
+        store.removeAll()
+        try await Task.sleep(for: .milliseconds(600))
+
+        XCTAssertTrue(store.artworkEntries.isEmpty, "The cover doesn't land after the wipe")
+        XCTAssertTrue(artworkFiles(in: directory).isEmpty)
+    }
+
     /// The quarantine message's promise: the audio an unreadable manifest
     /// orphaned is still on disk, and "Delete All" — which wipes by directory
     /// enumeration, not by record — reclaims it along with the set-aside
@@ -2697,6 +2733,70 @@ final class DownloadStoreTests: XCTestCase {
         let artwork = (try? FileManager.default.contentsOfDirectory(atPath: directory.appending(path: "Artwork").path)) ?? []
         XCTAssertEqual(artwork, [])
         XCTAssertTrue(store.entries.isEmpty)
+    }
+
+    /// "Delete All" empties the downloads folder rather than deleting what a
+    /// manifest names, so no change to the manifest can leave a download
+    /// behind: an old-schema record, songs and pictures no record names, a
+    /// set-aside manifest, a hidden file, a folder a later build might add —
+    /// all go, leaving exactly what a fresh, empty store writes.
+    func testRemoveAllEmptiesTheFolderWhateverTheManifestNames() throws {
+        let directory = newTestDirectory()
+        let artwork = directory.appending(path: "Artwork", directoryHint: .isDirectory)
+        let lyrics = directory.appending(path: "Lyrics", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: artwork, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: lyrics, withIntermediateDirectories: true)
+        let v1 = #"{"tracks":{"t1":{"track":{"Id":"t1","Name":"t1","Type":"Audio"},"filename":"t1.mp3","order":0,"requiredBy":["t1"]}}}"#
+        try Data(v1.utf8).write(to: directory.appending(path: "manifest.json"))
+        for name in ["t1.mp3", "t2.flac", "manifest.corrupt.json", ".hidden"] {
+            try Data("bytes".utf8).write(to: directory.appending(path: name))
+        }
+        try Data("jpeg".utf8).write(to: artwork.appending(path: "unrecorded.jpg"))
+        try Data("lyrics".utf8).write(to: lyrics.appending(path: "t1.lrc"))
+
+        let store = DownloadStore(directory: directory, session: try stubbedSession())
+        XCTAssertNotNil(store.entries["t1"], "The old-schema record still reads")
+        XCTAssertTrue(store.hasUnrecordedFiles, "The files beside it that it doesn't name are noticed")
+
+        store.removeAll()
+
+        XCTAssertEqual(
+            try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted(),
+            ["Artwork", "manifest.json"],
+            "Only a fresh store's bookkeeping is left"
+        )
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: artwork.path), [])
+        let reopened = DownloadStore(directory: directory, session: try stubbedSession())
+        XCTAssertTrue(reopened.entries.isEmpty)
+        XCTAssertTrue(reopened.isEmpty, "Nothing is left for Delete All to offer")
+    }
+
+    /// "Delete All" is offered while the folder holds anything, not only
+    /// while records do. An unreadable manifest opens the library empty with
+    /// its files still on disk — and the alert it raises sends the user to
+    /// "Delete All" to clear them — as does a folder whose manifest is
+    /// missing altogether. A fresh folder offers nothing.
+    func testDeleteAllIsOfferedWhileFilesNoRecordNamesAreOnDisk() throws {
+        XCTAssertTrue(try makeStore().isEmpty, "A fresh install has nothing to delete")
+
+        let quarantined = newTestDirectory()
+        try FileManager.default.createDirectory(at: quarantined, withIntermediateDirectories: true)
+        try Data("not json {{{".utf8).write(to: quarantined.appending(path: "manifest.json"))
+        try Data("audio".utf8).write(to: quarantined.appending(path: "t1.mp3"))
+        let store = DownloadStore(directory: quarantined, session: try stubbedSession())
+        XCTAssertEqual(store.errorMessage, DownloadStore.manifestUnreadableMessage)
+        XCTAssertTrue(store.entries.isEmpty, "The library opens empty…")
+        XCTAssertFalse(store.isEmpty, "…but the files it left behind are Delete All's to reclaim")
+        store.removeAll()
+        XCTAssertTrue(store.isEmpty)
+
+        let unlisted = newTestDirectory()
+        try FileManager.default.createDirectory(at: unlisted, withIntermediateDirectories: true)
+        try Data("audio".utf8).write(to: unlisted.appending(path: "t1.mp3"))
+        XCTAssertFalse(
+            DownloadStore(directory: unlisted, session: try stubbedSession()).isEmpty,
+            "Files with no manifest at all are offered too"
+        )
     }
 
     #if os(iOS)

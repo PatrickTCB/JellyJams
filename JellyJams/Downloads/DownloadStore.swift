@@ -284,6 +284,13 @@ final class DownloadStore {
     /// spinner and disabled state.
     var isSyncingArtistArtwork = false
 
+    /// Whether the downloads folder holds files no record names — the songs
+    /// and pictures an unreadable or missing manifest stopped listing, a
+    /// set-aside manifest, whatever a later build added. Nothing lists them,
+    /// but ``removeAll()`` empties the folder rather than deleting by record,
+    /// so they keep "Delete All" offered (``isEmpty``) until it runs.
+    var hasUnrecordedFiles = false
+
     /// Every file transfer, feeding the throughput the downloads status bar
     /// shows.
     let downloadSession: DownloadSession
@@ -295,6 +302,10 @@ final class DownloadStore {
     /// never overlaps the sign-in sync or an earlier press, and so a wipe can
     /// cancel a run that would otherwise keep landing pictures after it.
     @ObservationIgnored var artistArtworkTask: Task<Void, Never>?
+    /// The cover fetches ``adoptOrphanedTransfer(_:)`` starts for the songs it
+    /// files — the one transfer no batch owns — held so a wipe can cancel
+    /// them rather than have a cover land after it.
+    @ObservationIgnored var adoptedArtworkTasks: [UUID: Task<Void, Never>] = [:]
     /// The item each running batch was started for, persisted so a relaunch
     /// can resume batches whose process died mid-download.
     @ObservationIgnored var activeBatchItems: [String: BaseItemDto] = [:]
@@ -341,6 +352,11 @@ final class DownloadStore {
     @ObservationIgnored var isManifestWriteScheduled = false
 
     @ObservationIgnored var client: JellyfinService?
+    /// Holds every file the store saves: songs, the Artwork folder, the
+    /// manifest. ``removeAll()`` empties it rather than deleting by record,
+    /// which is what keeps "Delete All" independent of the manifest — so a
+    /// file saved anywhere else, or a build that moved the folder, would
+    /// leave downloads behind.
     let directory: URL
     let manifestURL: URL
     let artworkDirectory: URL
@@ -410,15 +426,18 @@ final class DownloadStore {
     }
 
     /// Removes every download — always available, even mid-download: running
-    /// batches are cancelled first, so nothing they have not finished can land
-    /// after the wipe, and batches a relaunch would otherwise resume are
-    /// forgotten. Files are deleted by enumeration rather than by record, so
-    /// orphans no entry knows about — a quarantined manifest's audio, a
-    /// half-adopted transfer — cannot outlive the wipe either.
+    /// batches, and the covers adopted songs sent for, are cancelled first, so
+    /// nothing they have not finished can land after the wipe, and batches a
+    /// relaunch would otherwise resume are forgotten. Files are deleted by
+    /// enumeration rather than by record, so orphans no entry knows about — a
+    /// quarantined manifest's audio, a half-adopted transfer — cannot outlive
+    /// the wipe either.
     func removeAll() {
         for task in batchTasks.values { task.cancel() }
         batchTasks = [:]
         batchRunTokens = [:]
+        for task in adoptedArtworkTasks.values { task.cancel() }
+        adoptedArtworkTasks = [:]
         artistArtworkTask?.cancel()
         artistArtworkTask = nil
         artistArtworkSyncToken = nil
@@ -445,6 +464,8 @@ final class DownloadStore {
         empty(directory)
         empty(artworkDirectory)
         persist()
+        // Anything the wipe couldn't delete keeps it offered.
+        noteUnrecordedFiles()
     }
 
     /// Deletes everything inside `directory` and ensures the directory itself
@@ -455,6 +476,19 @@ final class DownloadStore {
             try? FileManager.default.removeItem(at: url)
         }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    }
+
+    /// Sets ``hasUnrecordedFiles`` from a listing of the folder, hidden files
+    /// included, as the wipe lists it. Skipped while the manifest waits on
+    /// data protection: until it is read, every file would look unrecorded.
+    func noteUnrecordedFiles() {
+        guard !isManifestLoadDeferred else { return }
+        let recorded = Set(entries.values.map(\.filename))
+            .union([manifestURL.lastPathComponent, artworkDirectory.lastPathComponent])
+        let recordedArtwork = Set(artworkEntries.values.map(\.filename))
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false))) ?? []
+        let artwork = (try? FileManager.default.contentsOfDirectory(atPath: artworkDirectory.path(percentEncoded: false))) ?? []
+        hasUnrecordedFiles = !files.allSatisfy(recorded.contains) || !artwork.allSatisfy(recordedArtwork.contains)
     }
 
     /// Points the store at a new session. Downloaded files are kept.

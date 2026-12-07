@@ -231,9 +231,10 @@ struct DownloadsView: View {
         }
         // Deliberately not disabled while downloads run: deleting
         // everything cancels them, so a stuck batch is a reason to
-        // reach for this, not a reason to grey it out.
-        .disabled(downloads.batches.isEmpty
-                  && downloads.entries.isEmpty && downloads.playlists.isEmpty)
+        // reach for this, not a reason to grey it out. Nor while files
+        // no record names are on disk: the unreadable-manifest alert
+        // sends the user here to clear them.
+        .disabled(downloads.isEmpty)
         if tab == .songs, !selectedSongs.isEmpty {
             TrackSelectionMenu(tracks: selectedSongs)
         }
