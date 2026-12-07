@@ -1,14 +1,14 @@
 #if os(macOS)
 import AppKit
 
-/// AppKit application-lifecycle plumbing for SwiftUI. Observes Handoff
-/// continuations at the AppKit layer so a continuation that never reaches
-/// SwiftUI's `onContinueUserActivity` still leaves a trace. It only logs:
-/// returning false leaves the activity for SwiftUI to handle.
+/// AppKit application-lifecycle plumbing for SwiftUI. Handoff continuations
+/// are handled here rather than by SwiftUI's `onContinueUserActivity`, which
+/// on macOS receives nothing: AppKit delivers the activity to the delegate
+/// and SwiftUI drops it.
 final class MacAppDelegate: NSObject, NSApplicationDelegate {
     func application(_ application: NSApplication, willContinueUserActivityWithType userActivityType: String) -> Bool {
         handoverLogger.notice("[Handoff] AppKit willContinue type=\(userActivityType, privacy: .public)")
-        return false
+        return userActivityType == PlaybackHandoff.activityType
     }
 
     func application(
@@ -17,7 +17,13 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
         restorationHandler: @escaping ([any NSUserActivityRestoring]) -> Void
     ) -> Bool {
         handoverLogger.notice("[Handoff] AppKit continue type=\(userActivity.activityType, privacy: .public) userInfo=\(String(describing: userActivity.userInfo), privacy: .public)")
-        return false
+        guard userActivity.activityType == PlaybackHandoff.activityType else { return false }
+        guard let payload = PlaybackHandoff.handoverPayload(from: userActivity) else {
+            handoverLogger.error("[Handoff] Activity carries no handover payload; ignoring")
+            return true
+        }
+        AppServices.shared.handover.receiveHandoff(payload)
+        return true
     }
 
     func application(_ application: NSApplication, didFailToContinueUserActivityWithType userActivityType: String, error: any Error) {

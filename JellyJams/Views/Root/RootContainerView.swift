@@ -173,7 +173,9 @@ struct RootContainerView: View {
         // adopts its listen over `POST /takeover`, waiting for the session
         // restore when the tap launched the app. There is no navigation
         // either way — if the takeover fails, the app simply opened on
-        // HomeView, and that's that.
+        // HomeView, and that's that. macOS takes the continuation in
+        // ``MacAppDelegate`` instead: SwiftUI never delivers it there.
+        #if os(iOS)
         .onContinueUserActivity(PlaybackHandoff.activityType) { activity in
             handoverLogger.notice("[Handoff] Continuation received: userInfo=\(String(describing: activity.userInfo), privacy: .public)")
             guard let payload = PlaybackHandoff.handoverPayload(from: activity) else {
@@ -182,6 +184,7 @@ struct RootContainerView: View {
             }
             handover.receiveHandoff(payload)
         }
+        #endif
         #endif
         #if os(tvOS)
         // Classic Siri's playback hand-offs from the JellyJamsSiri extension
