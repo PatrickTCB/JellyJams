@@ -477,7 +477,13 @@ final class PlayerController {
                 return false
             }
         }
-
+        
+        // In case a queue is being replaced, it should report back to Jellyfin
+        // that the current listening session has stopped
+        if replacing {
+            reportStopped()
+        }
+        
         // The restored items follow the saved order with unresolved entries
         // dropped, so they zip one-to-one against the saved entries that
         // resolved — keeping each entry's identity. A takeover depends on
