@@ -188,6 +188,11 @@ final class PlayerController {
     /// every queue event, which arrive far faster than the backend answers;
     /// without this, one slow fetch would stack identical ones behind it.
     @ObservationIgnored private var isExtendingQueue = false
+    /// The generation of a listen Clear Upcoming cut short. The listener
+    /// ended it on purpose, so Infinite Queue leaves it alone until they
+    /// lengthen it again: adding tracks, flipping the switch, or starting a
+    /// new listen — which comes with a generation of its own.
+    @ObservationIgnored private var heldQueueGeneration: UUID?
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var endObserver: NSObjectProtocol?
     @ObservationIgnored private var originalQueue: [QueueEntry]?
@@ -332,7 +337,11 @@ final class PlayerController {
         infiniteQueueObservation?.cancel()
         infiniteQueueObservation = Task { [weak self] in
             for await _ in Observations({ preferences?.infiniteQueueEnabled }).dropFirst() {
-                self?.maybeExtendQueue()
+                guard let self else { return }
+                // Flipping the switch asks afresh, even of a listen Clear
+                // Upcoming cut short.
+                heldQueueGeneration = nil
+                maybeExtendQueue()
             }
         }
         normalizationObservation?.cancel()
@@ -619,16 +628,18 @@ final class PlayerController {
     /// Adopts a listen handed over from another device, replacing whatever
     /// is queued — the same replacement semantics as playing another album.
     /// Plays when the source was playing; stays paused at the handover
-    /// position when it was not. When none of the snapshot's tracks resolve
-    /// here, the player is left as it was: resuming would start whatever was
-    /// already loaded, not the listen handed over. Async so the caller can
-    /// hold off its own session bookkeeping until the adopted queue has
-    /// actually landed.
-    func takeOver(_ snapshot: HandoverSnapshot) async {
-        guard let client else { return }
+    /// position when it was not. Answers whether the listen landed: when
+    /// none of the snapshot's tracks resolve here, the player is left as it
+    /// was — resuming would start whatever was already loaded, not the
+    /// listen handed over — and the source, paused for the handover, is the
+    /// caller's to put back. Async so the caller can hold off its own
+    /// session bookkeeping until the adopted queue has actually landed.
+    func takeOver(_ snapshot: HandoverSnapshot) async -> Bool {
+        guard let client else { return false }
         let state = PlaybackState(snapshot)
-        guard await rehydrateQueue(from: state, client: client, replacing: true) else { return }
+        guard await rehydrateQueue(from: state, client: client, replacing: true) else { return false }
         if snapshot.isPlaying { resume() }
+        return true
     }
 
     /// Ditches the local listen for a remote one being monitored: a stop
@@ -717,6 +728,8 @@ final class PlayerController {
         }
         // A track now follows the current one, so the system's Next comes alive.
         updateNowPlaying()
+        // The listener lengthening the listen hands it back to Infinite Queue.
+        heldQueueGeneration = nil
         maybeExtendQueue()
     }
 
@@ -727,6 +740,7 @@ final class PlayerController {
         } else {
             let entries = audioItems.map { QueueEntry(item: $0) }
             queue.append(contentsOf: entries)
+            heldQueueGeneration = nil
             if isShuffled {
                 originalQueue?.append(contentsOf: entries)
             }
@@ -913,8 +927,10 @@ final class PlayerController {
         }
         // Cutting the queue short is the listener ending it on purpose — an
         // extension in flight for the longer queue must not refill what was
-        // just removed.
+        // just removed, and nor may a fresh one asked for by the removal
+        // leaving the queue short.
         queueGeneration = UUID()
+        heldQueueGeneration = queueGeneration
         removeFromQueue(atOffsets: IndexSet(integersIn: (index + 1) ..< queue.count))
     }
 
@@ -1026,6 +1042,7 @@ final class PlayerController {
     /// queued, so alchemy echoing a song back cannot duplicate it.
     private func maybeExtendQueue() {
         guard let preferences, preferences.infiniteQueueEnabled else { return }
+        guard queueGeneration != heldQueueGeneration else { return }
         guard let extender = queueExtender, extender.canExtend, let client else { return }
         guard let index = currentIndex, !isExtendingQueue else { return }
         guard queue.count - index - 1 <= Self.extensionThreshold else { return }
