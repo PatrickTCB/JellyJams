@@ -164,7 +164,9 @@ struct RootContainerView: View {
         // and carries this device's handover identity so the receiver can move
         // the live session, not just open the anchor.
         .userActivity(PlaybackHandoff.activityType, isActive: player.currentItem != nil) { activity in
-            PlaybackHandoff.configure(activity, target: player.handoffTarget, handover: handoverPayload)
+            let payload = handoverPayload
+            handoverLogger.debug("[Handoff] Publishing activity: fp=\(payload?.fingerprint ?? "nil", privacy: .public) instance=\(payload?.instance ?? "nil", privacy: .public)")
+            PlaybackHandoff.configure(activity, target: player.handoffTarget, handover: payload)
         }
         // A continuation from another device is a request to move the live
         // session here: the handover service finds the source on the LAN and
@@ -173,7 +175,11 @@ struct RootContainerView: View {
         // either way — if the takeover fails, the app simply opened on
         // HomeView, and that's that.
         .onContinueUserActivity(PlaybackHandoff.activityType) { activity in
-            guard let payload = PlaybackHandoff.handoverPayload(from: activity) else { return }
+            handoverLogger.debug("[Handoff] Continuation received: userInfo=\(String(describing: activity.userInfo), privacy: .public)")
+            guard let payload = PlaybackHandoff.handoverPayload(from: activity) else {
+                handoverLogger.error("[Handoff] Activity carries no handover payload; ignoring")
+                return
+            }
             handover.receiveHandoff(payload)
         }
         #endif
