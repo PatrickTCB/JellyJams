@@ -39,6 +39,8 @@ struct JellyJamsApp: App {
     #if os(iOS)
     // Routes classic-Siri (SiriKit Media) intents to their in-app handlers.
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    #elseif os(macOS)
+    @NSApplicationDelegateAdaptor(MacAppDelegate.self) private var appDelegate
     #endif
     // The service graph belongs to ``AppServices``, the process-wide owner,
     // so a background launch that never creates a scene — an App Intent —

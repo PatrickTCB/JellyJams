@@ -199,13 +199,13 @@ final class HandoverService {
         // Awaiting wiring, not awaiting a failure: a signed-out device keeps
         // the payload until the next sign-in transition re-runs this.
         guard client != nil else {
-            handoverLogger.debug("[Handoff] No client yet; holding handoff until sign-in wiring")
+            handoverLogger.notice("[Handoff] No client yet; holding handoff until sign-in wiring")
             return
         }
         pendingHandoff = nil
         Task {
             let ok = await continueHandoff(pending.payload)
-            handoverLogger.debug("[Handoff] continueHandoff finished: success=\(ok, privacy: .public)")
+            handoverLogger.notice("[Handoff] continueHandoff finished: success=\(ok, privacy: .public)")
         }
     }
     #endif
@@ -475,7 +475,7 @@ final class HandoverService {
     /// the source cannot be found in time, or the takeover fails — there is
     /// no further fallback, so the app simply stays where it opened.
     func continueHandoff(_ payload: PlaybackHandoff.HandoverPayload) async -> Bool {
-        handoverLogger.debug("[Handoff] continueHandoff: payload fp=\(payload.fingerprint, privacy: .public) instance=\(payload.instance, privacy: .public); local fp=\(self.fingerprint ?? "nil", privacy: .public) instance=\(self.instanceId ?? "nil", privacy: .public)")
+        handoverLogger.notice("[Handoff] continueHandoff: payload fp=\(payload.fingerprint, privacy: .public) instance=\(payload.instance, privacy: .public); local fp=\(self.fingerprint ?? "nil", privacy: .public) instance=\(self.instanceId ?? "nil", privacy: .public)")
         guard let fingerprint, payload.fingerprint == fingerprint,
               let client, let token = client.credentials?.token, let player,
               HandoverKeys.configured != nil
@@ -496,7 +496,7 @@ final class HandoverService {
             handoverLogger.error("[Handoff] Source \(payload.instance, privacy: .public) not found within 8s. browser=\(self.browser != nil, privacy: .public) isForeground=\(self.isForeground, privacy: .public) discovered=\(self.discoveredDevices.map(\.id), privacy: .public)")
             return false
         }
-        handoverLogger.debug("[Handoff] Found source \(device.name, privacy: .public) at \(String(describing: device.endpoint), privacy: .public); POST /takeover")
+        handoverLogger.notice("[Handoff] Found source \(device.name, privacy: .public) at \(String(describing: device.endpoint), privacy: .public); POST /takeover")
         do {
             let response = try await HandoverHTTPClient.post(
                 endpoint: device.endpoint,
@@ -504,18 +504,18 @@ final class HandoverService {
                 token: token,
                 timeout: 8
             )
-            handoverLogger.debug("[Handoff] /takeover answered status=\(response.status, privacy: .public) bytes=\(response.body.count, privacy: .public)")
+            handoverLogger.notice("[Handoff] /takeover answered status=\(response.status, privacy: .public) bytes=\(response.body.count, privacy: .public)")
             guard response.status == 200 else {
                 handoverLogger.error("[Handoff] /takeover body: \(String(decoding: response.body, as: UTF8.self), privacy: .public)")
                 return false
             }
             let snapshot = try JSONDecoder().decode(HandoverSnapshot.self, from: response.body)
-            handoverLogger.debug("[Handoff] Adopting snapshot: title=\(snapshot.currentTitle ?? "nil", privacy: .public) t=\(snapshot.currentTime, privacy: .public) playing=\(snapshot.isPlaying, privacy: .public)")
+            handoverLogger.notice("[Handoff] Adopting snapshot: title=\(snapshot.currentTitle ?? "nil", privacy: .public) t=\(snapshot.currentTime, privacy: .public) playing=\(snapshot.isPlaying, privacy: .public)")
             isTakingOver = true
             endMonitoring()
             await player.takeOver(snapshot)
             isTakingOver = false
-            handoverLogger.debug("[Handoff] Takeover landed: currentItem=\(player.currentItem != nil, privacy: .public) isPlaying=\(player.isPlaying, privacy: .public)")
+            handoverLogger.notice("[Handoff] Takeover landed: currentItem=\(player.currentItem != nil, privacy: .public) isPlaying=\(player.isPlaying, privacy: .public)")
             forgetRememberedMonitor()
             reconcileMonitoring()
             return true
@@ -606,7 +606,7 @@ final class HandoverService {
         // Without the release key there is nothing this build could seal,
         // so it advertises nothing: a source build simply has no handover.
         let shouldAdvertise = client != nil && HandoverKeys.configured != nil && player?.currentItem != nil
-        handoverLogger.debug("[Handoff] reconcileAdvertising: shouldAdvertise=\(shouldAdvertise, privacy: .public) instance=\(self.instanceId ?? "nil", privacy: .public)")
+        handoverLogger.notice("[Handoff] reconcileAdvertising: shouldAdvertise=\(shouldAdvertise, privacy: .public) instance=\(self.instanceId ?? "nil", privacy: .public)")
         guard shouldAdvertise else {
             server?.stop()
             server = nil
@@ -678,7 +678,7 @@ final class HandoverService {
         // The same stand-down as advertising, at the other radio: no key,
         // no browsing, so unkeyed builds never even list each other.
         let shouldBrowse = isBrowsingRequested && isForeground && client != nil && HandoverKeys.configured != nil
-        handoverLogger.debug("[Handoff] reconcileBrowsing: shouldBrowse=\(shouldBrowse, privacy: .public) requested=\(self.isBrowsingRequested, privacy: .public) foreground=\(self.isForeground, privacy: .public) client=\(self.client != nil, privacy: .public) keys=\(HandoverKeys.configured != nil, privacy: .public)")
+        handoverLogger.notice("[Handoff] reconcileBrowsing: shouldBrowse=\(shouldBrowse, privacy: .public) requested=\(self.isBrowsingRequested, privacy: .public) foreground=\(self.isForeground, privacy: .public) client=\(self.client != nil, privacy: .public) keys=\(HandoverKeys.configured != nil, privacy: .public)")
         if shouldBrowse {
             guard browser == nil else { return }
             let browser = NWBrowser(
@@ -711,9 +711,9 @@ final class HandoverService {
         var found: [HandoverDevice] = []
         for result in results {
             if case .bonjour(let txt) = result.metadata {
-                handoverLogger.debug("[Handoff] Browse result \(String(describing: result.endpoint), privacy: .public): fp=\(txt["fp"] ?? "nil", privacy: .public) instance=\(txt["instance"] ?? "nil", privacy: .public) v=\(txt["v"] ?? "nil", privacy: .public) (local fp=\(fingerprint, privacy: .public) v=\(HandoverIdentity.protocolVersion, privacy: .public))")
+                handoverLogger.notice("[Handoff] Browse result \(String(describing: result.endpoint), privacy: .public): fp=\(txt["fp"] ?? "nil", privacy: .public) instance=\(txt["instance"] ?? "nil", privacy: .public) v=\(txt["v"] ?? "nil", privacy: .public) (local fp=\(fingerprint, privacy: .public) v=\(HandoverIdentity.protocolVersion, privacy: .public))")
             } else {
-                handoverLogger.debug("[Handoff] Browse result \(String(describing: result.endpoint), privacy: .public) has no TXT metadata")
+                handoverLogger.notice("[Handoff] Browse result \(String(describing: result.endpoint), privacy: .public) has no TXT metadata")
             }
             guard case .service(let name, _, _, _) = result.endpoint,
                   case .bonjour(let txt) = result.metadata,
@@ -810,7 +810,7 @@ final class HandoverService {
             guard let data = try? JSONEncoder().encode(snapshot) else { return .serviceUnavailable }
             return .json(data)
         case ("POST", "/takeover"):
-            handoverLogger.debug("[Handoff] Serving POST /takeover (has item=\(self.player?.currentItem != nil, privacy: .public))")
+            handoverLogger.notice("[Handoff] Serving POST /takeover (has item=\(self.player?.currentItem != nil, privacy: .public))")
             guard let snapshot = player?.handoverTakeoverSnapshot() else { return .notFound }
             guard let data = try? JSONEncoder().encode(snapshot) else { return .serviceUnavailable }
             return .json(data)
