@@ -349,7 +349,9 @@ struct PlayerView: View {
             #if os(iOS)
             // AirPlay routes this device's own audio session, so the picker
             // is mobile-only; it stands up whether or not something is playing.
-            AirPlayPicker()
+            if !surface.isRemote {
+                AirPlayPicker()
+            }
             #endif
 
             // Handover: always shown, since this device is always listed.
