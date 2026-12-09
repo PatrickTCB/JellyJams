@@ -84,10 +84,7 @@ struct FavouritesView: View {
     @ViewBuilder private var tabActions: some View {
         switch tab {
         case .songs:
-            Button { playbackRouter.surface.play(songs.items, shuffled: true) } label: {
-                Label("Shuffle", systemImage: "shuffle")
-            }
-            .disabled(songs.isEmpty)
+            ShuffleSongsButton(list: .favouriteSongs, isDisabled: songs.isEmpty)
             if !selectedSongs.isEmpty {
                 TrackSelectionMenu(tracks: selectedSongs)
             }

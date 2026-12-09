@@ -143,12 +143,7 @@ struct SongsView: View {
     }
 
     private var shuffleButton: some View {
-        Button {
-            playbackRouter.surface.play(model.items, shuffled: true)
-        } label: {
-            Label("Shuffle", systemImage: "shuffle")
-        }
-        .disabled(model.isEmpty)
+        ShuffleSongsButton(list: .songs, isDisabled: model.isEmpty)
     }
 
     private var sortMenu: some View {
