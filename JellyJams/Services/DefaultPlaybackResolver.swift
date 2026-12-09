@@ -1,13 +1,10 @@
 import Foundation
 
-/// Turns the ``DefaultPlaybackSetting`` into the queue an open-ended play
-/// request starts.
-///
-/// Shared by every surface that answers "play something" with nothing named:
-/// the system play button (``PlayerController/playOrResume()``) and Siri's
-/// default-playback sentinel (``SiriPlayback``). A missing setting, one whose
-/// item has vanished from the server, or one whose item yields no tracks
-/// falls back to the favourites shuffle rather than failing.
+/// Turns the ``DefaultPlaybackSetting`` into the queue Siri's open-ended
+/// play requests start (via ``SiriPlayback``'s default-playback sentinel). A
+/// missing setting, one whose item has vanished from the server, or one whose
+/// item yields no tracks falls back to the favourites shuffle rather than
+/// failing.
 enum DefaultPlaybackResolver {
     struct Resolved: Sendable {
         let tracks: [BaseItemDto]

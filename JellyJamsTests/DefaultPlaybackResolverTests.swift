@@ -134,7 +134,7 @@ final class DefaultPlaybackResolverTests: XCTestCase {
 
     /// The server answers a deleted item with a 404. That must read as "the
     /// item has vanished" and fall back like a missing setting — not fail the
-    /// whole play request, which left the play button doing nothing.
+    /// whole play request.
     func testResolveFallsBackWhenTheSavedItemWasDeletedFromTheServer() async throws {
         URLProtocolStub.handler = { request in
             if request.url?.path == "/jellyfin/Items/deleted-id" {

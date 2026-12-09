@@ -35,9 +35,9 @@ struct PlayDefaultMusicIntent: AppIntent, AudioPlaybackIntent {
             throw AppIntentError(wrapping: SiriIntentError.notSignedIn)
         }
 
-        // The sentinel makes `SiriPlayback` read the setting itself, so the
-        // same default-playback resolution serves Siri and the system play
-        // button.
+        // The sentinel makes `SiriPlayback` read the setting itself, so every
+        // open-ended Siri entry point shares the same default-playback
+        // resolution.
         _ = try await SiriPlayback.play(
             DefaultPlaybackPlaylist.candidate(setting: services.preferences.defaultPlayback),
             shuffleRequested: false,

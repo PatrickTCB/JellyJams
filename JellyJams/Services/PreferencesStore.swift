@@ -1,13 +1,13 @@
 import Foundation
 import Observation
 
-/// The item an open-ended play request starts, with its transport settings.
+/// The item an open-ended Siri play request starts, with its transport
+/// settings.
 ///
-/// Chosen in Settings and consulted wherever "play something" arrives with
-/// nothing named — Siri's default-playback sentinel and the system play
-/// button. Explicit requests never look at it. `nil` in
-/// ``PreferencesStore/defaultPlayback`` means the built-in behaviour: a
-/// favourites shuffle.
+/// Chosen in Settings and consulted when Siri receives "play something" with
+/// nothing named (via its default-playback sentinel). Explicit requests never
+/// look at it. `nil` in ``PreferencesStore/defaultPlayback`` means the
+/// built-in behaviour: a favourites shuffle.
 struct DefaultPlaybackSetting: Codable, Equatable, Sendable {
     enum Kind: String, Codable, Sendable {
         case song, album, artist, playlist
