@@ -25,11 +25,13 @@ There are a couple of features that require my [Jelly Jams Backend](https://gith
 It's a music player. You've got all the basics for library navigation, Quick Connect sign-in (with QR codes on Apple TV and multi-user tvOS profile support), synced lyrics, Instant Mix, pinned Home items, loudness normalization, and more. The list below highlights the features I think are the most fun.
 
 ### Handover & Apple Handoff
+
 Control or move playback across your devices on the local network — even across different Apple IDs, as long as they're signed into the same Jellyfin account. Pick another active device from
 the handover menu to see its live progress and queue, steer its playback remotely, or move the session onto your current device at the exact playhead position. On iOS, iPadOS, and macOS,
 tapping the system Handoff icon also moves the live session over LAN. You can set a custom handover device name in Settings.
 
 ### Real Siri integration with or without Apple Intelligence (iOS, iPadOS & tvOS)
+
 Once you give Siri permission to use your Jelly Jams data you can say "Hey Siri, play the song Night is Calling by Dominum using Jelly Jams" and it should work. Once you've asked for music "using Jelly Jams" a few times, you can even drop that part of the request and Siri will know what to do. I can't say how many times that will take, because Apple doesn't let users specify what they want their default music app to be. For me, it took a couple of days but my wife was able to stop saying "using Jelly Jams" after her 3rd request so your mileage my vary here.
 
 You can ask for artists, albums, songs, playlists, or "Favourite Songs" (on iOS, iPadOS and Apple TV).
@@ -38,18 +40,22 @@ You can also set a default action in Settings for when you say "Hey Siri, play s
 with your chosen shuffle and repeat settings. When connected to the optional Jelly Jams Backend, Siri can also find songs by remembered lyrics ("Play the song that goes…") or generate a queue from a description ("Play music that sounds like…", or automatically as a fallback when a request doesn't match your library).
 
 #### Apple Intelligence / Siri AI
+
 In theory, you have can be more flexible in how you request. Check out [JellyJams/Siri/](JellyJams/Siri/) to see all the [AppIntents](https://developer.apple.com/documentation/appintents) I setup. In iOS 27.3, there's [even more options for Siri integration](https://developer.apple.com/documentation/appintents/siri-ai-developer-preview), but I am in the EU where these features don't exist so it'll take me a little bit to build them. However, I do intend to adopt literally everything I can. So expect Jelly Jams to increasingly expose more features via Siri commands.
 
 For now, you can start, stop, skip, control AirPlay output, and get the name of the song currently playing. Those should all work on any device with any kind of Siri. As I adopt fancier Siri integrations, I'll add info here and/or on my website about any limitations that exist.
 
 ### CarPlay (iOS)
+
 Full CarPlay support with Home (your pinned items), Favourites, Downloads (completely offline), and Library tabs, plus one-tap Shuffle rows and paged browsing. Should be enough screens that you can do what you want to while driving.
 
 ### Offline downloads (iOS, iPadOS & macOS)
+
 Download songs, albums, artists, playlists, or genres with cached artwork for fully offline browsing and playback — the app switches to Downloads automatically when your server isn't
 reachable. On iOS, downloads run on a background session so they continue while the app is suspended, with live throughput/progress, disk-usage totals, and a "Complete Albums Only" filter. (Downloads are intentionally omitted on tvOS, where the OS can purge local storage without warning.)
 
 ### Optional [Jelly Jams Backend](https://github.com/PatrickTCB/JellyJamsBackend) integration
+
 Connect to the optional companion service via Quick Connect (without ever sharing your Jellyfin access token) to unlock:
 
 * **Mixtapes** — a dedicated Mixtapes library section and Home quick links, a Mixtape Composer for creating and managing custom tape recipes, and per-album/per-artist repeat limits.
@@ -60,15 +66,19 @@ Connect to the optional companion service via Quick Connect (without ever sharin
 * **Bans** — ban songs, albums, or artists from generated playlists from any context menu or the player header, and manage or reset them in Settings.
 
 ### Context menus everywhere
+
 Right-click on macOS, long-press on iOS, iPadOS, and tvOS — play, shuffle, play next, add to queue, Instant Mix, add to playlist, pin to Home, view lyrics, download (iOS/macOS), ban (when connected to the backend), and more!
 
 ### Swipe actions on iOS
+
 You can swipe songs in basically any list where you see them on iOS to quickly favourite, play next, add to queue, or remove from a playlist.
 
 ### Lock screen, Control Center, AirPlay, and media-key control via `MPRemoteCommandCenter`
+
 Full Now Playing integration (including lock-screen favourite toggling, AirPlay on iOS, and background audio under the tvOS screen saver). This helps with Siri integration and lets you control speaker usage too — so if you're listening on your HomePod in your dungeon and want to also hear the music in the green house you can say "Hey Siri, play the music in the green house too" and it should work.
 
 ### Native **Controls** menu & keyboard shortcuts (macOS and iPadOS)
+
 I'm a huge keyboard shortcut guy. These are on top of normal media key controls and are meant to make browsing your library with the keyboard a breeze.
 
 | Shortcut | Action |
