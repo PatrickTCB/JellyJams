@@ -108,7 +108,12 @@ final class PlayerController {
     /// observe this to present an alert offering Retry / Skip.
     private(set) var errorMessage: String?
     var repeatMode: RepeatMode = .repeatNone {
-        didSet { updateNowPlaying() }
+        didSet {
+            updateNowPlaying()
+            if repeatMode != oldValue {
+                savePlaybackState()
+            }
+        }
     }
     #if os(macOS)
     /// The app's playback volume, from 0 to 1, remembered across launches.
@@ -207,7 +212,17 @@ final class PlayerController {
     /// while the controller is away.
     private(set) var listenId = UUID()
     @ObservationIgnored private var playSessionId = UUID().uuidString
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private var lastProgressReport = Date.distantPast
+    #if os(iOS)
+    /// When the playback state was last persisted, so the half-second time
+    /// observer writes a fresh resume point roughly every two seconds while
+    /// audio is playing without hammering `UserDefaults` on every tick.
+    @ObservationIgnored private var lastStateSave = Date.distantPast
+    @ObservationIgnored private var backgroundObserver: NSObjectProtocol?
+    private static let stateSaveInterval: TimeInterval = 2
+    #endif
     @ObservationIgnored private var hasActivePlayback = false
     @ObservationIgnored private var reportingTask: Task<Void, Never>?
     @ObservationIgnored private var itemStatusObserver: NSKeyValueObservation?
@@ -281,7 +296,9 @@ final class PlayerController {
 
     var canGoPrevious: Bool { currentIndex != nil }
 
-    init() {
+    init(defaults: UserDefaults = .standard, now: @escaping () -> Date = Date.init) {
+        self.defaults = defaults
+        self.now = now
         player.actionAtItemEnd = .pause
         player.automaticallyWaitsToMinimizeStalling = true
         #if os(tvOS)
@@ -305,6 +322,7 @@ final class PlayerController {
         setupFailureObserver()
         prepareAudioSession()
         setupAudioSessionObservers()
+        setupBackgroundObserver()
         NowPlayingCenter.shared.configure(RemoteCommandHandlers(
             play: { [weak self] in self?.resume() },
             pause: { [weak self] in self?.pause() },
@@ -386,9 +404,16 @@ final class PlayerController {
     /// reads. The queue itself is ``clearQueue()``'s business, which the
     /// sign-out wiring runs alongside this.
     func forgetEverything() {
-        UserDefaults.standard.removeObject(forKey: playbackStateKey)
+        clearSavedPlaybackState()
         #if os(macOS)
         volume = 1
+        #endif
+    }
+
+    private func clearSavedPlaybackState() {
+        defaults.removeObject(forKey: playbackStateKey)
+        #if os(iOS)
+        lastStateSave = .distantPast
         #endif
     }
 
@@ -418,16 +443,25 @@ final class PlayerController {
             }
         )
         if let data = try? JSONEncoder().encode(state) {
-            UserDefaults.standard.set(data, forKey: playbackStateKey)
+            defaults.set(data, forKey: playbackStateKey)
+            lastStateSave = now()
         }
+        #endif
+    }
+
+    func savePlaybackStateIfDue() {
+        #if os(iOS)
+        guard isPlaying, hasQueue else { return }
+        guard now().timeIntervalSince(lastStateSave) >= Self.stateSaveInterval else { return }
+        savePlaybackState()
         #endif
     }
 
     func restorePlaybackState() {
         #if os(iOS)
-        guard let client, let data = UserDefaults.standard.data(forKey: playbackStateKey) else { return }
+        guard let client, let data = defaults.data(forKey: playbackStateKey) else { return }
         guard let state = try? JSONDecoder().decode(PlaybackState.self, from: data) else {
-            UserDefaults.standard.removeObject(forKey: playbackStateKey)
+            clearSavedPlaybackState()
             return
         }
         guard !state.queue.isEmpty else { return }
@@ -470,21 +504,22 @@ final class PlayerController {
             }
         }
 
-        let restored = Self.restoredQueue(savedIDs, currentIndex: state.currentIndex, resolving: itemsByID)
-        guard !restored.items.isEmpty else {
-            if !replacing { UserDefaults.standard.removeObject(forKey: playbackStateKey) }
-            return false
-        }
         // A queue that appeared while the saved state was being fetched belongs
         // to something newer — playback the user started before the fetch
         // completed, or playback an App Intent began in the background. The
-        // stale saved queue must not replace it. A takeover, by contrast, is
-        // a deliberate replacement of whatever is queued.
+        // stale saved queue must not replace it, nor disturb the newer queue's
+        // saved state. A takeover, by contrast, is a deliberate replacement of
+        // whatever is queued.
         if !replacing {
             guard queue.isEmpty else {
-                UserDefaults.standard.removeObject(forKey: playbackStateKey)
                 return false
             }
+        }
+
+        let restored = Self.restoredQueue(savedIDs, currentIndex: state.currentIndex, resolving: itemsByID)
+        guard !restored.items.isEmpty else {
+            if !replacing { clearSavedPlaybackState() }
+            return false
         }
         
         // In case a queue is being replaced, it should report back to Jellyfin
@@ -507,7 +542,6 @@ final class PlayerController {
         queueGeneration = UUID()
         queue = entries
         isShuffled = state.isShuffled
-        repeatMode = state.repeatMode
         playSessionId = state.playSessionId
         // Have to set the original queue to nil, as there's no way
         // to know what it is.
@@ -520,6 +554,7 @@ final class PlayerController {
         playbackSource = state.source.flatMap { saved in
             ItemType(rawValue: saved.type).map { BaseItemDto(id: saved.id, name: saved.name, type: $0) }
         }
+        repeatMode = state.repeatMode
 
         if let index = restored.currentIndex {
             // The saved position belongs to the saved track; a stand-in
@@ -531,9 +566,10 @@ final class PlayerController {
             if resumeTime > 0 {
                 seek(to: resumeTime)
             }
+        } else {
+            savePlaybackState()
         }
 
-        if !replacing { UserDefaults.standard.removeObject(forKey: playbackStateKey) }
         return true
     }
 
@@ -647,7 +683,6 @@ final class PlayerController {
     /// resume point to resurrect it on the next launch.
     func abandonForMonitoring() {
         clearQueue()
-        UserDefaults.standard.removeObject(forKey: playbackStateKey)
     }
 
     /// Tears down the observers that keep the `AVPlayer` (and this controller)
@@ -666,6 +701,9 @@ final class PlayerController {
         if let sessionInactiveObserver { NotificationCenter.default.removeObserver(sessionInactiveObserver) }
         if let resumptionObserver { NotificationCenter.default.removeObserver(resumptionObserver) }
         if let routeChangeObserver { NotificationCenter.default.removeObserver(routeChangeObserver) }
+        #endif
+        #if os(iOS)
+        if let backgroundObserver { NotificationCenter.default.removeObserver(backgroundObserver) }
         #endif
         itemStatusObserver?.invalidate()
     }
@@ -728,6 +766,7 @@ final class PlayerController {
         }
         // A track now follows the current one, so the system's Next comes alive.
         updateNowPlaying()
+        savePlaybackState()
         // The listener lengthening the listen hands it back to Infinite Queue.
         heldQueueGeneration = nil
         maybeExtendQueue()
@@ -738,6 +777,7 @@ final class PlayerController {
         if queue.isEmpty {
             play(audioItems)
         } else {
+            guard !audioItems.isEmpty else { return }
             let entries = audioItems.map { QueueEntry(item: $0) }
             queue.append(contentsOf: entries)
             heldQueueGeneration = nil
@@ -745,6 +785,7 @@ final class PlayerController {
                 originalQueue?.append(contentsOf: entries)
             }
             updateNowPlaying()
+            savePlaybackState()
         }
     }
 
@@ -805,6 +846,7 @@ final class PlayerController {
         isPlaying = false
         updateNowPlaying()
         reportProgress(force: true)
+        savePlaybackState()
     }
 
     func next() {
@@ -856,6 +898,7 @@ final class PlayerController {
         clock.currentTime = clamped
         updateNowPlaying()
         reportProgress(force: true)
+        savePlaybackState()
     }
 
     func toggleShuffle() { setShuffle(!isShuffled) }
@@ -885,6 +928,7 @@ final class PlayerController {
         clock.duration = 0
         errorMessage = nil
         NowPlayingCenter.shared.clear()
+        clearSavedPlaybackState()
         // A full stop, unlike a pause, is the point at which whatever we
         // interrupted should be allowed to pick up again.
         deactivateAudioSession()
@@ -933,6 +977,7 @@ final class PlayerController {
             startPlayback(at: target, reportingPreviousItem: false, resuming: isPlaying)
         }
         updateNowPlaying()
+        savePlaybackState()
         // Removing upcoming tracks can leave the listener short again —
         // Infinite Queue tops back up if it is on.
         maybeExtendQueue()
@@ -945,6 +990,7 @@ final class PlayerController {
             currentIndex = queue.firstIndex(where: { $0.id == currentEntryID })
         }
         updateNowPlaying()
+        savePlaybackState()
         // A move can pull tracks out from ahead of the listener — the same
         // shortage a removal causes.
         maybeExtendQueue()
@@ -973,6 +1019,7 @@ final class PlayerController {
         }
         isShuffled = enabled
         updateNowPlaying()
+        savePlaybackState()
     }
 
     // MARK: - Infinite Queue
@@ -1086,6 +1133,7 @@ final class PlayerController {
                 clock.currentTime = 0
                 clock.duration = 0
                 failPlayback(reason: error.userFacingMessage)
+                savePlaybackState()
                 return
             }
         } else {
@@ -1098,6 +1146,7 @@ final class PlayerController {
             clock.currentTime = 0
             clock.duration = 0
             failPlayback(reason: "The downloaded file for this track is missing. Try re-downloading it.")
+            savePlaybackState()
             return
         }
         if reportingPreviousItem {
@@ -1130,6 +1179,7 @@ final class PlayerController {
             isPlaying = false
             updateNowPlaying()
         }
+        savePlaybackState()
         maybeExtendQueue()
     }
 
@@ -1190,8 +1240,25 @@ final class PlayerController {
                     self.updateNowPlaying()
                 }
                 self.reportProgress(force: false)
+                self.savePlaybackStateIfDue()
             }
         }
+    }
+
+    /// Saves the resume point when the app moves into the background so even
+    /// a brief listen between periodic ticks is captured before suspension.
+    private func setupBackgroundObserver() {
+        #if os(iOS)
+        backgroundObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.savePlaybackState()
+            }
+        }
+        #endif
     }
 
     private func setupEndObserver() {
@@ -1571,7 +1638,7 @@ final class PlayerController {
     private func reportStart() {
         guard let client, let info = playbackState() else { return }
         hasActivePlayback = true
-        lastProgressReport = Date()
+        lastProgressReport = now()
         enqueuePlaybackReport("start") {
             try await client.reportPlaybackStart(info)
         }
@@ -1579,8 +1646,8 @@ final class PlayerController {
 
     private func reportProgress(force: Bool) {
         guard hasActivePlayback, let client, let info = playbackState() else { return }
-        if !force && Date().timeIntervalSince(lastProgressReport) < 5 { return }
-        lastProgressReport = Date()
+        if !force && now().timeIntervalSince(lastProgressReport) < 5 { return }
+        lastProgressReport = now()
         enqueuePlaybackReport("progress") {
             try await client.reportPlaybackProgress(info)
         }
