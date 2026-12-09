@@ -20,6 +20,7 @@ final class SessionStore {
         var name: String
         var serverURL: URL
         var serverName: String?
+        var serverId: String
     }
 
     private(set) var client: JellyfinService?
@@ -98,6 +99,10 @@ final class SessionStore {
         let user: StoredUser
         do {
             user = try JSONDecoder().decode(StoredUser.self, from: data)
+        } catch DecodingError.keyNotFound(let key, _) where key.stringValue == "serverId" {
+            // Sessions saved before `serverId` was stored require a fresh sign-in.
+            UserDefaults.standard.removeObject(forKey: userDefaultsKey)
+            return
         } catch {
             UserDefaults.standard.removeObject(forKey: userDefaultsKey)
             errorMessage = "The saved account information was damaged and has been cleared."
@@ -128,6 +133,7 @@ final class SessionStore {
             probe: probe,
             auth: auth,
             baseURL: baseURL,
+            serverId: info.id,
             serverName: info.serverName,
             fallbackName: username
         )
@@ -164,6 +170,7 @@ final class SessionStore {
                         probe: probe,
                         auth: auth,
                         baseURL: baseURL,
+                        serverId: info.id,
                         serverName: info.serverName,
                         fallbackName: ""
                     )
@@ -220,12 +227,14 @@ final class SessionStore {
         probe: JellyfinService,
         auth: JellyfinAPI.AuthenticationResult,
         baseURL: URL,
+        serverId: String?,
         serverName: String?,
         fallbackName: String
     ) async throws {
         guard let authenticatedUser = auth.user,
               let userId = authenticatedUser.id,
-              let accessToken = auth.accessToken
+              let accessToken = auth.accessToken,
+              let resolvedServerId = [serverId, auth.serverID].compactMap({ $0 }).first(where: { !$0.isEmpty })
         else {
             throw JellyfinError.incompleteAuthenticationResponse
         }
@@ -238,7 +247,8 @@ final class SessionStore {
             id: userId,
             name: name,
             serverURL: baseURL,
-            serverName: serverName
+            serverName: serverName,
+            serverId: resolvedServerId
         )
 
         do {
