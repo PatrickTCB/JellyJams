@@ -366,7 +366,7 @@ final class DownloadStore {
     /// every platform — which is how a test's stubbed protocols reach the
     /// downloads, and how the tests run on iOS too. With none injected, iOS
     /// builds a background session, so transfers survive the app being
-    /// suspended, and macOS uses the shared configuration.
+    /// suspended, and other platforms use the shared configuration.
     /// `manifestSaveDelay` is ``persistSoon()``'s wait, which tests shorten
     /// or stretch.
     init(directory: URL? = nil, session: URLSession? = nil, manifestSaveDelay: Duration = .seconds(1)) {

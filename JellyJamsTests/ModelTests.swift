@@ -626,8 +626,9 @@ final class PlaybackHandoffTests: XCTestCase {
 
     func testConfigureCarriesNoAnchorForAnUnopenableSource() {
         // A listen anchored on nothing navigable writes no anchor at all:
-        // `target(source:currentItem:)` only ever hands over the album, so
-        // what reaches `configure` is already filtered.
+        // `target(source:currentItem:)` returns nil when neither the source
+        // nor the current track's album is navigable, so `configure` writes
+        // no keys.
         let activity = NSUserActivity(activityType: PlaybackHandoff.activityType)
         PlaybackHandoff.configure(activity, target: PlaybackHandoff.target(source: nil, currentItem: nil))
         XCTAssertNil(activity.userInfo?["itemID"] as? String)

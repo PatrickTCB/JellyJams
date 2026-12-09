@@ -2,8 +2,9 @@ import XCTest
 @testable import JellyJams
 
 /// The "play something with nothing named" queue: favourite songs first, a
-/// shuffle of everything as the fallback. Drives Siri's open-ended play
-/// intent and favourites entry point.
+/// shuffle of everything as the fallback. Drives ``FavouriteSongsPlaylist``
+/// and serves as ``DefaultPlaybackResolver``'s fallback for open-ended Siri
+/// play requests when no default playback setting is configured.
 final class FallbackQueueTests: XCTestCase {
     override func tearDown() {
         URLProtocolStub.handler = nil

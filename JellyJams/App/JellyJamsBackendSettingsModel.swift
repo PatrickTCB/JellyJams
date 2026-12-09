@@ -41,17 +41,17 @@ final class JellyJamsBackendSettingsModel {
         connection == .online && !isApplyingServerPlaylistChange
     }
 
-    /// Whether the mixtape-limit steppers and their Save take input now:
+    /// Whether the mixtape-limit controls and their Save take input now:
     /// the same gate as the Server Playlist switch, counting the limits' own
-    /// change in flight rather than the blend's.
+    /// change in flight rather than the Server Playlist's.
     var canEditLimits: Bool {
         connection == .online && !isApplyingLimitsChange
     }
 
     /// The whole open-the-sheet ritual: ask the backend whether it lives,
     /// and when it does, ask it what it thinks of this account. The saved
-    /// ``PreferencesStore/serverPlaylistJoined`` speaks until the answers
-    /// arrive — it is the app's memory of the last one.
+    /// ``PreferencesStore/serverPlaylistJoined`` and mixtape limits speak
+    /// until the answers arrive — they are the app's memory of the last ones.
     ///
     /// `backend` is the client built from the saved address, nil when there
     /// is no address to build one from or the address will not parse;
@@ -84,7 +84,7 @@ final class JellyJamsBackendSettingsModel {
             return
         }
 
-        // The blend, like every feature setting, belongs to a backend
+        // The Server Playlist, like every feature setting, belongs to a backend
         // account — and registering is what creates one.
         guard registered, let userID else {
             connection = .needsRegistration
@@ -145,13 +145,12 @@ final class JellyJamsBackendSettingsModel {
         }
     }
 
-    /// Save the mixtape limits the steppers settled on. The pair is one
+    /// Save the mixtape limits the controls settled on. The pair is one
     /// setting — the backend's `/limits` always takes both numbers — so
-    /// Save sends what both steppers show together. Like the address
-    /// above, a refused save keeps the typed numbers where they can be
-    /// fixed and retried; the backend's own answer, not the tap, is what
-    /// the memory keeps, and the next refresh replaces the draft with it
-    /// if this save never agreed.
+    /// Save sends both values together. Like the address above, a refused
+    /// save keeps the edited numbers where they can be fixed and retried;
+    /// the backend's own answer, not the tap, is what the memory keeps, and
+    /// the next refresh replaces the draft with it if this save never agreed.
     func setLimits(
         backend: JellyJamsBackend?,
         userID: String?,
@@ -181,8 +180,8 @@ final class JellyJamsBackendSettingsModel {
     /// Asks the backend what limits it currently keeps for this account,
     /// and lets that answer replace the remembered one — including for a
     /// draft a refused Save left behind, which this is what corrects. The
-    /// same grace as the blend's refresh: a failure leaves the memory in
-    /// place and says why beside the steppers.
+    /// same grace as the Server Playlist's refresh: a failure leaves the
+    /// memory in place and says why beside the limit controls.
     private func refreshLimits(
         backend: JellyJamsBackend,
         userID: String,

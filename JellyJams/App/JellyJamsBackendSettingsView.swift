@@ -60,11 +60,10 @@ struct JellyJamsBackendSettingsView: View {
     /// line never fires Verify's feeling.
     @State private var verifyOutcome: VerifyOutcome?
     /// The normalised address the pending Quick Connect flow was started
-    /// against, and the one Verify asks while it is pending. A flow belongs
-    /// to a backend as much as a registration does, and the typed draft is
-    /// free to wander while the user is away typing the code. Without a
-    /// flow, Verify asks the typed address instead — the field names the
-    /// backend either way.
+    /// against. Recorded so Verify can recognise when a 400 belongs to this
+    /// sheet's own pending flow (and as a fallback if the address field is
+    /// cleared); otherwise Verify asks whatever non-empty address is in the
+    /// field.
     @State private var pendingSignInAddress: String?
     /// The Quick Connect flow the user still owes their server a code to,
     /// while it is on the books this sheet keeps. Presenting it as an item
@@ -218,9 +217,6 @@ struct JellyJamsBackendSettingsView: View {
         #endif
         .task { await refresh() }
         .remotePlayPause()
-        #if os(macOS)
-        //.background(ResizableWindow())
-        #endif
     }
 
     // MARK: - The backend's address
@@ -454,9 +450,9 @@ struct JellyJamsBackendSettingsView: View {
                 let backend = JellyJamsBackend(baseURL: baseURL, deviceInfo: session.deviceInfo)
                 let answer = try await backend.verify(userID: userID)
                 // An answer that is not the finished registration is a flow:
-                // it becomes this sheet's pending one, so the code stays on
-                // the books here and the next Verify asks the same backend
-                // even if the address draft wanders.
+                // record its backend here so a later 400 from it is
+                // recognised as this sheet's expired flow (and as a fallback
+                // if the address field is cleared).
                 if !(answer.saved && !answer.inProgress) {
                     pendingSignInAddress = baseURL.absoluteString
                 }
@@ -574,10 +570,9 @@ struct JellyJamsBackendSettingsView: View {
     }
 
     /// Who the backend is talking about, whether it is starting a sign-in
-    /// flow, verifying one, or deleting the account: the signed-in user
-    /// and the server they belong to. There is no token in this anymore —
-    /// the backend earns its own through Quick Connect, and the app keeps
-    /// its Keychain to itself.
+    /// flow or deleting the account: the signed-in user and the server they
+    /// belong to. There is no token in this anymore — the backend earns its
+    /// own through Quick Connect, and the app keeps its Keychain to itself.
     private func currentJellyfinAccount() throws -> JellyfinAccount {
         guard let user = session.currentUser else {
             throw BackendError.notSignedIn
@@ -627,10 +622,11 @@ struct JellyJamsBackendSettingsView: View {
         )
     }
 
-    /// A line for where the connection got to. The reason an unreachable
-    /// backend is shown in its own words (no address, refused connection,
+    /// A line for where the connection got to. The reason a backend is
+    /// unreachable is shown in its own words (no address, refused connection,
     /// whatever happened); what every state that isn't `online` shares is
-    /// that the switches below are remembering, not deciding.
+    /// that the backend-backed controls (Server Playlist and Mixtape Limits)
+    /// are remembering, not deciding.
     @ViewBuilder private var connectionLine: some View {
         switch model.connection {
         case .checking:
@@ -658,12 +654,12 @@ struct JellyJamsBackendSettingsView: View {
 
     /// How many tracks from one album, and from one artist, may share a
     /// generated tape. The pair is one setting — the backend's `/limits`
-    /// always takes both numbers — so the steppers settle a draft in the
-    /// memory and Save sends the pair together. The backend's answer, not
-    /// the tap, is what the memory keeps: a refused save keeps the draft
-    /// where it can be fixed and retried, the same grace the address above
-    /// gives a typo, and the next refresh replaces it if the retry never
-    /// agreed.
+    /// always takes both numbers — so the controls (steppers on iOS/macOS,
+    /// numeric fields on tvOS) settle a draft in the memory and Save sends
+    /// the pair together. The backend's answer, not the tap, is what the
+    /// memory keeps: a refused save keeps the draft where it can be fixed
+    /// and retried, the same grace the address above gives a typo, and the
+    /// next refresh replaces it if the retry never agreed.
     private var limitsSection: some View {
         Section {
             #if os(tvOS)
@@ -721,9 +717,9 @@ struct JellyJamsBackendSettingsView: View {
         }
     }
 
-    /// Send the pair the steppers settled, straight from the memory the
-    /// steppers edit. The gate lives with the request: offline, nothing
-    /// is accepted and the draft waits.
+    /// Send the pair the limit controls settled, straight from the memory
+    /// they edit. The gate lives with the request: offline, nothing is
+    /// accepted and the draft waits.
     private func saveLimits() {
         Task {
             await model.setLimits(

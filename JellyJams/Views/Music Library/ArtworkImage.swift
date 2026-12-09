@@ -117,9 +117,9 @@ enum ArtworkDecoder {
 struct ArtworkImage: View {
     /// How much larger artwork lays out on tvOS than on other platforms:
     /// twice the size, for a screen viewed from across the room rather than
-    /// at arm's length. Every width that places artwork — the item grids'
-    /// minimum cell width, the home rows' fixed tile width, the detail
-    /// headers' cover — multiplies its base by this, so the tvOS adjustment
+    /// at arm's length. Widths that scale artwork — the item grids' minimum
+    /// cell width, the home rows' fixed tile width, and ``TrackListDetail``'s
+    /// cover header — multiply their base by this, so the tvOS adjustment
     /// lives here alone and other platforms keep the sizes they always had.
     static var sizeMultiplier: CGFloat {
         #if os(tvOS)

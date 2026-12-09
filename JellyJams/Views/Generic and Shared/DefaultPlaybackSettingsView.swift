@@ -178,7 +178,7 @@ struct DefaultPlaybackSettingsView: View {
     private func runSearch() async {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         // Clear first: the previous term's results are not an answer to this
-        // one, and resetting is what puts a spinner up during the debounce.
+        // one, and emptying them lets the spinner appear once the search starts.
         results = SearchResults()
         searchFailed = false
         guard !term.isEmpty else { return }

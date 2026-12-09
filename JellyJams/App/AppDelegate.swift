@@ -2,10 +2,9 @@
 import Intents
 import UIKit
 
-/// UIKit application-lifecycle plumbing for SwiftUI: exists so the process
-/// can answer in-app Siri intent routing. Classic Siri (the SiriKit Media
-/// domain) consults this before falling back elsewhere; see
-/// ``MediaIntentHandler``.
+/// UIKit application-lifecycle plumbing for SwiftUI: answers in-app classic
+/// Siri intent routing (``MediaIntentHandler``) and receives system wakeups
+/// for background download event delivery (``DownloadSession``).
 final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, handlerFor intent: INIntent) -> Any? {
         switch intent {

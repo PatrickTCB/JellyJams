@@ -74,9 +74,8 @@ final class BanStoreTests: XCTestCase {
         XCTAssertFalse(store.canBan)
     }
 
-    /// A half-typed address in the settings field must not flip the menus
-    /// on: it only counts once it parses. Reconfiguring with a good address
-    /// brings them back.
+    /// An unparsable address must not flip the menus on: it only counts once
+    /// it parses. Reconfiguring with a good address brings them back.
     func testAnUnparsableAddressTakesTheMenuAwayUntilFixed() {
         let store = BanStore()
         store.configure(
@@ -364,10 +363,10 @@ final class BanStoreTests: XCTestCase {
         XCTAssertTrue(store.canBan)
     }
 
-    /// A backend sign-out deletes the account and its bans server-side, so
-    /// the memory must not survive it either: the next backend the user
-    /// registers with gets a blank list until it says otherwise, rather
-    /// than the previous backend's answers.
+    /// A backend sign-out forgets the backend locally (and optionally deletes
+    /// the account server-side), so the cached bans must not survive it
+    /// either: the next backend the user registers with gets a blank list
+    /// until it says otherwise, rather than the previous backend's answers.
     func testLosingTheRegistrationDropsTheBans() async throws {
         URLProtocolStub.handler = { request in
             (try emptyResponse(for: request, statusCode: 200), bansPayload)
@@ -424,7 +423,7 @@ final class BanStoreTests: XCTestCase {
 
 /// How a banned item names itself on the bans screen, and where opening it
 /// leads — the row's whole contract, spelled on the shape of a song off an
-/// album by two artists: `"Ban Me Too" by "Bad Artist" on "Bad Songs"`.
+/// album by two artists: `“Ban Me Too” by “Bad Artist, Worse Artist” on “Bad Songs”`.
 @MainActor
 final class BannedItemPresentationTests: XCTestCase {
     private func song() -> BannedItem {

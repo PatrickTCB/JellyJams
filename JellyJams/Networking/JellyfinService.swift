@@ -2,7 +2,7 @@ import Foundation
 import Get
 import JellyfinAPI
 
-/// Immutable authenticated session details.
+/// Authenticated session details for a signed-in Jellyfin user.
 struct ServerCredentials: Sendable, Hashable {
     var userId: String
     var token: String
@@ -372,8 +372,8 @@ final class JellyfinService: Sendable {
         return try validated(result)
     }
 
-    /// An artist's albums, newest first. Backs artist downloads, which save
-    /// each album as a normal album download.
+    /// An artist's albums, newest first. Backs artist downloads (which save
+    /// each album as a normal album download) and CarPlay artist browsing.
     func albums(forArtistId artistId: String) async throws -> [BaseItemDto] {
         try await getItems(
             includeItemTypes: [.musicAlbum],

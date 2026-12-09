@@ -53,7 +53,7 @@ struct BackendRegistration: Codable, Sendable, Equatable {
     }
 }
 
-/// The backend's answer about one account's Server Plalist membership.
+/// The backend's answer about one account's Server Playlist membership.
 ///
 /// Unlike `/register`, this model's fields arrive lower-cased-first, so the
 /// default coding keys fit as they are.
@@ -76,13 +76,14 @@ struct BackendLimits: Codable, Sendable, Equatable {
     let sameArtistLimit: Int
 }
 
-/// The backend's answer to a `POST /ban`.
+/// The backend's answer to `POST /ban` and `DELETE /ban`.
 ///
-/// `Success` says the ban was recorded just now, `AlreadyBanned` that it was
-/// on the books before — either way the item is banned from here on, and the
-/// app reads the answer without acting on it. The echo in `Items` carries
-/// the one banned item under its type; the bans screen reads the whole list
-/// from ``BackendBans`` instead of leaning on this echo.
+/// On a ban, `Success` says it was recorded just now and `AlreadyBanned` that
+/// it was already on the books; on an unban, `AlreadyBanned` reports whether
+/// the item had been banned. Either way the app reads the answer only for
+/// success. The echo in `Items` carries the one affected item under its type;
+/// the bans screen reads the whole list from ``BackendBans`` instead of
+/// leaning on this echo.
 struct BackendBan: Codable, Sendable, Equatable {
     let success: Bool
     let alreadyBanned: Bool
@@ -343,7 +344,7 @@ enum BackendError: LocalizedError, Sendable, Equatable {
 }
 
 /// App-level access to the Jelly Jams Backend — the companion service for
-/// the app, whose features so far are building Mixtapes, the Server Plalist,
+/// the app, whose features so far are building Mixtapes, the Server Playlist,
 /// taking bans, extending running queues, turning free text into a queue of
 /// songs, and matching songs by their lyrics.
 ///

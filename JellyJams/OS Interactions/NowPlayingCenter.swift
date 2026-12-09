@@ -224,9 +224,9 @@ final class NowPlayingCenter {
         }
     }
 
-    /// The longest side artwork is decoded at. Downloaded covers are saved at
-    /// 500 px and remote artwork is requested at 600 px, so this bounds the
-    /// decode without ever downsampling either source.
+    /// The longest side local artwork is decoded at. Downloaded covers are
+    /// saved at 500 px, so this bounds the decode without downsampling them
+    /// (remote artwork is requested at 600 px and decoded directly from data).
     private static let artworkPixelSize = 1024
 
     private func apply(artwork image: PlatformImage, local: URL?, remote: URL?) {

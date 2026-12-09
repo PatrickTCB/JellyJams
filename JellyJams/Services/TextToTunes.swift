@@ -5,17 +5,18 @@ import Foundation
 /// server out.
 ///
 /// Two surfaces want this pipeline — the Home screen's sparkles button
-/// (`TextToTunesSheet`) and Siri, where a request the library cannot answer
-/// falls back to it (`TextToTunesPlaylist`) — so the pipeline lives here
-/// once: ask the backend with `GET /text-to-tunes`, resolve the ids it picks
-/// through `tracks(byIds:)` — which keeps the backend's order, the order the
-/// songs play in, and drops ids the server no longer knows rather than
-/// failing the batch — and report each stage of coming back empty as its
-/// own `Failure`. The caller decides what to do with the tracks; nothing
-/// here touches the player.
+/// (`TextToTunesSheet`) and Siri, both through the explicit intent
+/// (`PlayDescribedMusicIntent`) and as a fallback when a request cannot be
+/// answered by the library (`TextToTunesPlaylist`) — so the pipeline lives
+/// here once: ask the backend with `GET /text-to-tunes`, resolve the ids it
+/// picks through `tracks(byIds:)` — which keeps the backend's order, the order
+/// the songs play in, and drops ids the server no longer knows rather than
+/// failing the batch — and report each stage of coming back empty as its own
+/// `Failure`. The caller decides what to do with the tracks; nothing here
+/// touches the player.
 enum TextToTunes {
     /// How many songs to ask for when the requester didn't say: the sheet's
-    /// default and the Siri fallback agree on this.
+    /// default and the Siri paths agree on this.
     static let defaultSongLimit = 30
 
     /// The ways the pipeline can come back empty-handed, as distinct

@@ -483,8 +483,8 @@ final class PlayerQueueTests: XCTestCase {
         XCTAssertEqual(ids(player), ["a"])
     }
 
-    /// Two `playNext` calls in a row should queue up in the order they were
-    /// made, not reverse it.
+    /// Each `playNext` call inserts immediately after the current track, so
+    /// the most recently queued track plays next (LIFO order).
     func testRepeatedPlayNextKeepsTheRequestedOrder() {
         let player = makePlayer()
         play(player, ["a", "z"])

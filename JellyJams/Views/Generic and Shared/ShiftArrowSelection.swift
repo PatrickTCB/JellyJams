@@ -13,9 +13,9 @@ import SwiftUI
 ///
 /// Also keeps keyboard focus on the list: in a sidebar-adaptable `TabView` a
 /// click on a row updates the selection but leaves focus in the sidebar, so
-/// the arrows, shift-arrows and escape below would never arrive. Whenever the
-/// selection becomes non-empty the list claims focus, which is what a click
-/// on a row should feel like anyway.
+/// the arrows, the shift-arrows below, and the list's escape handler would
+/// never arrive. Whenever the selection becomes non-empty the list claims
+/// focus, which is what a click on a row should feel like anyway.
 struct ShiftArrowSelection: ViewModifier {
     /// The List's selection — the same set the List itself is bound to.
     @Binding var selection: Set<String>

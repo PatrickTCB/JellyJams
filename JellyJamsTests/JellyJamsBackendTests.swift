@@ -2,13 +2,12 @@ import Foundation
 import XCTest
 @testable import JellyJams
 
-/// Covers the Jelly Jams Backend's account endpoints — `/register`, which
-/// starts a Quick Connect flow, `/verify`, which settles it, and
-/// `/delete-me`, its undo. The payload shape matters most: the backend
-/// writes its fields capitalised, and the app builds its whole sign-in
-/// around two of them — `InProgress` and `Code`. A wrong key decode does
-/// not crash, it silently strands the user in front of a sheet with no
-/// code to show.
+/// Covers the Jelly Jams Backend HTTP wire contract: account registration
+/// (`/register`, `/verify`, `/delete-me`), health checks (`/ping`), Server
+/// Playlist, mixtape limits, bans, tapes, address normalisation, Infinite
+/// Queue, Text to Tunes, and lyric search. For registration payloads, the
+/// backend writes its fields capitalised (`InProgress`, `Code`, etc.), and a
+/// wrong key decode would silently strand the user without a code to show.
 final class JellyJamsBackendTests: XCTestCase {
     override func setUp() {
         URLProtocolStub.handler = nil
@@ -561,8 +560,8 @@ final class JellyJamsBackendTests: XCTestCase {
     /// Re-banning answers `Success: false, AlreadyBanned: true` with a 201
     /// — the state the user asked for holds either way, so the flags must
     /// decode as an accepted ban, not a failure. The item echo in `Items`
-    /// arrives as whole Jellyfin DTOs in a shape `GET /bans` is still
-    /// settling; it must not take the answer down with it.
+    /// carries whole Jellyfin DTOs that `POST /ban` ignores; it must not
+    /// take the answer down with it.
     func testAnAlreadyBannedItemStillReadsAsASuccessfulBan() async throws {
         URLProtocolStub.handler = { request in
             (

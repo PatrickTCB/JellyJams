@@ -2148,8 +2148,7 @@ final class DownloadStoreTests: XCTestCase {
     }
 
     /// The wiring the tracker exists for: bytes a download task writes reach
-    /// it through the per-task delegate, without the store owning the
-    /// session's delegate.
+    /// the speed tracker through ``DownloadSession``'s session delegate.
     func testADownloadFeedsTheSpeedTrackerThroughItsTaskDelegate() async throws {
         URLProtocolStub.handler = { request in
             (try emptyResponse(for: request, statusCode: 200), Data(repeating: 0x61, count: 50_000))

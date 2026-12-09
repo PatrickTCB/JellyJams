@@ -38,7 +38,8 @@ struct CheckForUpdatesView: View {
 @main
 struct JellyJamsApp: App {
     #if os(iOS)
-    // Routes classic-Siri (SiriKit Media) intents to their in-app handlers.
+    // Routes classic-Siri (SiriKit Media) intents and background download events
+    // to their in-app handlers.
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     #elseif os(macOS)
     @NSApplicationDelegateAdaptor(MacAppDelegate.self) private var appDelegate
@@ -123,9 +124,9 @@ struct JellyJamsApp: App {
         Settings {
             // The backend settings sheet browses — the bans screen opens
             // real album and artist pages, whose rows reach every store a
-            // library screen uses — so the settings scene carries the same
-            // service graph as the main window rather than the handful the
-            // settings forms once needed alone.
+            // library screen uses — so the settings scene carries the
+            // library service graph rather than the handful the settings
+            // forms once needed alone.
             SettingsView()
                 .environment(services.session)
                 .environment(services.preferences)
@@ -141,10 +142,9 @@ struct JellyJamsApp: App {
                 .environment(services.networkStatus)
                 .environment(services.playbackRouter)
         }
-        // A settings scene is fixed to its content's size by default, which
-        // leaves no way to widen the window when a long server address or a
-        // wrapped explanation is squeezed. `contentMinSize` keeps the minimums
-        // the content asks for and hands the rest to the user.
+        // Keeps the minimums the content asks for while `ResizableWindow` in
+        // `SettingsView` adds `.resizable` to the hosting window so the user
+        // can widen or resize it freely.
         .windowResizability(.contentMinSize)
         .defaultSize(width: 500, height: 920)
         #endif

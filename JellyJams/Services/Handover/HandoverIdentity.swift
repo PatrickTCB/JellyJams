@@ -36,8 +36,9 @@ enum HandoverIdentity {
         return digest.map { String(format: "%02x", $0) }.joined()
     }
 
-    /// The name this device shows in other devices' menus — the same name it
-    /// presents to the Jellyfin server.
+    /// The default name this device shows in other devices' menus when no
+    /// custom handover name is set — the same name it presents to the Jellyfin
+    /// server.
     @MainActor
     static var deviceName: String { DeviceInfo.current().deviceName }
 
@@ -56,7 +57,7 @@ enum HandoverIdentity {
     }
 
     /// The SF Symbol naming a device class in the handover menu. Anything
-    /// not a phone, tablet, TV, or one of the named Mac shapes falls back to
+    /// not a phone, tablet, TV, MacBook, Mac mini, or Mac Studio falls back to
     /// the tape reel.
     static func symbol(for deviceClass: String) -> String {
         switch deviceClass {

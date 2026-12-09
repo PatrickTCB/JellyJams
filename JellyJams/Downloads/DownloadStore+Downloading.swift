@@ -822,8 +822,8 @@ extension DownloadStore {
         }
     }
 
-    /// Drops a reference held by a non-track holder — a playlist's own cover
-    /// or an artist's own picture.
+    /// Drops a reference held by a non-track holder — a playlist's own cover,
+    /// an artist's own picture, or a running batch's artwork hold.
     private func unreferenceArtwork(holderID: String) {
         for (key, var artworkEntry) in artworkEntries where artworkEntry.requiredBy.contains(holderID) {
             artworkEntry.requiredBy.remove(holderID)

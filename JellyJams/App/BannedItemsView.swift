@@ -10,18 +10,19 @@ struct BansScreen: Hashable { }
 /// and where tapping goes.
 ///
 /// The list behaves like the queue, because it is that shape of screen —
-/// a plain list of rows you thin out. On iOS a row is a button that opens
-/// what it names, and a swipe unbans it; on macOS the single click belongs
-/// to the list's selection, the delete key takes the selection out, and
-/// only a double-click opens. Opening means the artist page for a banned
-/// artist, the album for a banned album, and the album a banned song was
-/// taken from — the song itself has no page of its own outside it.
+/// a plain list of rows you thin out. On iOS and tvOS a row is a
+/// `NavigationLink` that opens what it names (with swipe-to-unban on iOS);
+/// on macOS the single click belongs to the list's selection, the delete key
+/// takes the selection out, and only a double-click opens. Opening means the
+/// artist page for a banned artist, the album for a banned album, and the
+/// album a banned song was taken from — the song itself has no page of its
+/// own outside it.
 struct BannedItemsView: View {
     @Environment(BanStore.self) private var bans
 
-    /// The banned items the macOS selection holds, keyed by item id — the
-    /// same key `DELETE /ban` unbans by, and unique across the three
-    /// sections because Jellyfin ids are.
+    /// The selected banned items (used on macOS; bound on non-iOS lists),
+    /// keyed by item id — the same key `DELETE /ban` unbans by, and unique
+    /// across the three sections because Jellyfin ids are.
     @State private var selection: Set<String> = []
     @State private var isConfirmingReset = false
     /// Press events for the unban and reset haptics — the queue's Clear
@@ -165,8 +166,8 @@ struct BannedItemsView: View {
 /// One banned item's row. Selection, swipe and delete belong to the list
 /// around it; the row only names the item and opens what it can.
 ///
-/// On iOS the row is the navigation itself — a `NavigationLink` value that
-/// lands on the stack's ``LibraryNavigator/path``, the standard settings
+/// On iOS and tvOS the row is the navigation itself — a `NavigationLink` value
+/// that lands on the stack's ``LibraryNavigator/path``, the standard settings
 /// row with its chevron. macOS keeps rows bare so the single click belongs
 /// to the list's selection, and only a double-click opens, exactly like
 /// the queue behaves there.
@@ -183,7 +184,7 @@ private struct BannedItemRow: View {
             NavigationLink(value: target) { label }
         } else {
             // Nowhere to open — usually a banned song whose album the
-            // server no longer answers. Swipe-to-unban still works.
+            // server no longer answers. Swipe-to-unban still works on iOS.
             label
         }
         #else

@@ -292,9 +292,9 @@ struct LibraryRepository: Sendable {
         }
     }
 
-    /// An artist's albums (newest first), albums they only appear on, their
-    /// songs on those albums, plus a random sample of their tracks. The
-    /// first three are fetched concurrently where possible; the featured
+    /// An artist's albums (newest first), albums they only appear on, a random
+    /// sample of their tracks, plus their songs on those appears-on albums.
+    /// The first three are fetched concurrently where possible; the featured
     /// songs need the appears-on ids, so they cost a second round trip.
     func artistOverview(for artist: BaseItemDto) async throws -> ArtistOverview {
         let client = try requireClient()

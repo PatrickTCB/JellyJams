@@ -1,9 +1,9 @@
 import SwiftUI
 
-/// Recent Music: the newest albums and artists the server has, under a header
-/// picked at random from ``RecentMusicHeading/options`` each time the page
-/// loads. An empty row is no row, so a library without one kind simply shows
-/// the other.
+/// Recent Music: recently added albums and frequently played albums from the
+/// server, under a header picked at random from ``RecentMusicHeading/options``
+/// each time the page loads. An empty row is omitted, so a library without
+/// one category simply shows the other.
 struct RecentMusicSection: View {
     let heading: String
     let latest: HomeModel.Latest

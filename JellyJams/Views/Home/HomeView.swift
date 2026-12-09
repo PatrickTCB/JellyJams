@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The Home tab: pinned items, recent music and Mixtapes quick links.
+/// The Home tab: pinned items, Mixtapes quick links and recent music.
 ///
 /// Each section hides itself when it has nothing to show, so the page grows by
 /// adding a view to the stack here and a fetch to ``HomeModel``.

@@ -117,7 +117,8 @@ final class PlayerController {
     }
     #if os(macOS)
     /// The app's playback volume, from 0 to 1, remembered across launches.
-    /// iOS has no in-app volume: the hardware buttons and system controls own it.
+    /// iOS and tvOS have no in-app volume: the hardware/remote and system
+    /// controls own it.
     var volume: Float = PlayerController.storedVolume {
         didSet {
             let clamped = min(max(volume, 0), 1)
@@ -263,9 +264,10 @@ final class PlayerController {
     private(set) var playbackSource: BaseItemDto?
 
     #if !os(tvOS)
-    /// Where a Handoff to another device should land: the collection playback
-    /// started from when it is one the library can open, else the current
-    /// track's album. Nil only when nothing is playing.
+    /// The library anchor published with Handoff (for the card title and older
+    /// receivers): the collection playback started from when it is one the
+    /// library can open, else the current track's album. Nil when nothing is
+    /// loaded or the current track has no navigable source or album.
     var handoffTarget: BaseItemDto? {
         PlaybackHandoff.target(source: playbackSource, currentItem: currentItem)
     }

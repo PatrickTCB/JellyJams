@@ -84,8 +84,9 @@ enum TestFixtures {
     )
 
     /// A fixed handover key the suites install into ``HandoverKeys/configured``
-    /// so sealing and opening run identically on every machine — the test
-    /// host's Info.plist carries no release secret by design.
+    /// so sealing and opening run identically on every machine — a source
+    /// build's Info.plist carries no release secret by default, while a
+    /// developer build may carry a different one.
     static let handoverAuthKey = HandoverAuthKey(
         hex: "0f0e0d0c0b0a09080706050403020100000102030405060708090a0b0c0d0e0f",
         version: 1

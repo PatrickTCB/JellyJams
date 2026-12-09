@@ -508,8 +508,9 @@ final class HandoverService {
         // browse is running so the source can be found. Ask first, and set
         // the foreground flag second: a foreground reconcile with browsing
         // not yet asked stands its radios down — and clears the devices the
-        // source is waiting among. The explicit reconcile covers the warm
-        // path, where the flag was already set so its observer never runs.
+        // source is waiting among. Setting `isForeground` triggers
+        // `reconcileBrowsing()` via `didSet` (the explicit call below is
+        // defensive).
         isBrowsingRequested = true
         isForeground = true
         reconcileBrowsing()

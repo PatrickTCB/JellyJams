@@ -43,9 +43,10 @@ extension AudioEntity {
 
     /// Rebuilds the schema union from a shared-pipeline candidate. Server
     /// candidates carry their ``SiriCandidate/item`` snapshot, so this needs
-    /// no round-trip; a kind whose snapshot is missing (only the synthetic
-    /// playlists ever are) keeps its identity in a minimal stand-in item —
-    /// except playlists, which have a synthetic initializer of their own.
+    /// no round-trip; a kind whose snapshot is missing (the synthetic items —
+    /// playlists and the lyric-match sentinel) keeps its identity in a minimal
+    /// stand-in item — except playlists, which have a synthetic initializer of
+    /// their own.
     init(candidate: SiriCandidate) {
         switch candidate.kind {
         case .song:

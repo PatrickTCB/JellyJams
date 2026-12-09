@@ -461,8 +461,9 @@ final class PlayerControllerHandoverTests: XCTestCase {
     }
 
     /// One loopback HTTP server for the remote-stream takeover: `/Audio/…`
-    /// answers the WAV with Range support (206), item lookups answer the
-    /// items payload, and everything else (playback reporting) answers `{}`.
+    /// serves `file` with optional Range support (206), `/Items` answers the
+    /// items payload, `/Users/Me` answers the signed-in user id, and
+    /// everything else (playback reporting) answers `{}`.
     private func startAudioServer(file: Data, delay: TimeInterval = 0, ignoresRange: Bool = false, contentType: String = "audio/wav", onRequest: (@Sendable (String) -> Void)? = nil) async throws -> (NWListener, UInt16) {
         let listener = try NWListener(using: .tcp)
         let ready = XCTestExpectation(description: "audio server ready")

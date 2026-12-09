@@ -204,9 +204,10 @@ final class BanStore {
         sessionConfiguration: URLSessionConfiguration? = nil
     ) {
         // A different account is a different set of bans — or none, and so
-        // is a lost registration: that is a backend sign-out, which deleted
-        // the account and its bans server-side, and a list kept in memory
-        // would answer for whichever backend the user registers with next.
+        // is a lost registration: that is a backend (or server) sign-out,
+        // which disconnected this install from the backend (and may have
+        // deleted the account server-side), so a list kept in memory must
+        // not answer for whichever backend the user registers with next.
         // The address alone changing must not clear the list, though: only
         // the account and its registration say whose bans these are, which
         // is why this watches the registration rather than the parsed URL.

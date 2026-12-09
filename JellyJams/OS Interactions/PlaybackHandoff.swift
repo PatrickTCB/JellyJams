@@ -20,8 +20,9 @@ import Foundation
 /// does (see ``BaseItemDto/albumNavigationItem``). tvOS has no Handoff, so
 /// none of this is compiled there.
 enum PlaybackHandoff {
-    /// The activity type advertised in `NSUserActivityTypes` and matched by
-    /// `onContinueUserActivity`.
+    /// The activity type advertised in `NSUserActivityTypes` and matched on
+    /// continuation (`onContinueUserActivity` on iOS, ``MacAppDelegate`` on
+    /// macOS).
     static let activityType = "net.aseriesoftubes.JellyJams.playback"
 
     private static let itemIDKey = "itemID"
@@ -58,8 +59,9 @@ enum PlaybackHandoff {
     /// Called by the SwiftUI `userActivity` modifier, which the system invokes
     /// again right before continuation, so the payload is always the listen's
     /// current anchor rather than a stale snapshot. When a handover identity
-    /// is given it rides along, so the continuing device can move the live
-    /// session instead of only opening the anchor.
+    /// is given it rides along so a continuing device can move the live
+    /// session; the anchor remains for the Handoff card title and older
+    /// receivers.
     static func configure(_ activity: NSUserActivity, target: BaseItemDto?, handover: HandoverPayload? = nil) {
         activity.isEligibleForHandoff = true
         var info: [String: Any] = [:]

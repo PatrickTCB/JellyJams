@@ -60,7 +60,7 @@ extension DownloadStore {
     }
 
     /// The bytes one downloaded item's files occupy: the songs on disk saved
-    /// for it plus the artwork they resolve to. A plain song counts only its
+    /// for it plus the item's own artwork. A plain song counts only its
     /// own file — a cover belongs to its album. A song shared with another
     /// collection counts towards both, the way it lists in both.
     func byteCount(for item: BaseItemDto) -> Int64 {
@@ -113,7 +113,7 @@ extension DownloadStore {
         downloadSession.bytesPerSecond(asOf: now)
     }
 
-    /// The saved file for `itemId`, or `nil` when it has not been downloaded.
+    /// The saved file for `id`, or `nil` when it has not been downloaded.
     func localURL(forItemId id: String) -> URL? {
         guard let filename = entries[id]?.filename else { return nil }
         return Self.existingFile(in: directory, named: filename)

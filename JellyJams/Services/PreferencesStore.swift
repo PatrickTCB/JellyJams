@@ -94,9 +94,9 @@ final class PreferencesStore {
     /// The address of the Jelly Jams Backend — the companion service whose
     /// first feature is Mixtapes — as the last successful registration saved
     /// it, in normalised form. The settings field keeps what is being typed
-    /// as a draft until Save registers it, so this — the address bans and
-    /// Infinite Queue talk to — never holds a half-typed host. It alone
-    /// decides nothing about the feature, because an address nobody
+    /// as a draft until Verify (or Sign In) settles a registration, so this —
+    /// the address backend features talk to — never holds a half-typed host.
+    /// It alone decides nothing about the feature, because an address nobody
     /// registered with has no rules yet.
     var jellyJamsBackendAddress: String {
         didSet { defaults.set(jellyJamsBackendAddress, forKey: Key.jellyJamsBackendAddress) }
@@ -115,9 +115,10 @@ final class PreferencesStore {
     }
     
     /// Record a successful registration with the backend: the address it was
-    /// reached at, and the playlist-name ending it gave back. This is what
-    /// turns Mixtapes on — the section appears with the first registration
-    /// and stays until a registration reports an ending that matches nothing.
+    /// reached at, the playlist-name ending it gave back, and the name of its
+    /// Server Playlist. This is what turns Mixtapes on — the section appears
+    /// with the first registration and stays until ``forgetBackend()`` clears
+    /// it or a registration reports an empty ending.
     func recordRegistration(address: String, suffix: String, playlist: String) {
         jellyJamsBackendAddress = address
         mixtapeSuffix = suffix
@@ -152,15 +153,15 @@ final class PreferencesStore {
 
     /// Whether this account is in the backend's Server Playlist, as last known:
     /// the backend's own answer when it could be reached, this memory when it
-    /// could not. The settings sheet writes a change through to the backend
-    /// first and only settles it here once the backend agrees — which is also
+    /// could not. The settings sheet updates this optimistically when toggled
+    /// and rolls it back if the backend disagrees or fails — which is also
     /// why joining is opt-in: the blend gathers a real account's listening
     /// for everyone in it, so nobody should be in it before asking to be.
     var serverPlaylistJoined: Bool {
         didSet { defaults.set(serverPlaylistJoined, forKey: Key.serverPlaylistJoined) }
     }
     
-    /// This is the name for the server playlist that the was set in the backend
+    /// The name of the Server Playlist configured on the backend.
     private(set) var serverPlaylist: String {
         didSet { defaults.set(serverPlaylist, forKey: Key.serverPlaylist) }
     }

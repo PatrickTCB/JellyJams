@@ -19,9 +19,9 @@ struct ConfiguredTapes: View {
 
     @State private var tapes: [BackendMixtape] = []
     /// The list's selection, keyed by tape name — the row identity, and
-    /// what `DELETE /delete-tape` deletes by. macOS binds it to the list
-    /// and the delete key answers to it; iOS rows are never selected, so
-    /// there it simply stays empty.
+    /// what `DELETE /delete-tape` deletes by. Non-iOS lists bind it to the
+    /// list (on macOS the delete key answers to it); iOS rows are never
+    /// selected, so there it simply stays empty.
     @State private var selection: Set<String> = []
     @State private var isLoading = true
     @State private var errorMessage: String?

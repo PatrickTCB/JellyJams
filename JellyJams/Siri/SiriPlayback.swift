@@ -39,12 +39,11 @@ enum SiriPlayback {
             // A remembered lyric line, arrived through whichever Siri
             // surface claimed the request: the backend's lyric search
             // names the one song it belongs to, and only the best match
-            // plays — the same contract as ``PlayLyricMatchIntent``. The
-            // id is checked before the kind because the line can ride in
-            // as a song (a song phrase bound it) or as a playlist-shaped
-            // fallback (the classic-Siri path). Every failure along the
-            // way reads as "nothing matched", because to the listener
-            // that is what happened.
+            // plays — the same contract as ``PlayLyricMatchIntent``. Checked
+            // before the normal library lookup so the sentinel id is never
+            // sent to Jellyfin. A missing backend throws `backendUnavailable`;
+            // any search failure reads as "nothing matched", because to the
+            // listener that is what happened.
             guard let destination = BackendDestination.current() else {
                 throw AppIntentError(wrapping: SiriIntentError.backendUnavailable)
             }

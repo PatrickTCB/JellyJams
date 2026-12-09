@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The app's settings screen: the account and its sign-out, the library,
-/// the Jelly Jams Backend sheet, and the default-playback choice.
+/// The app's settings screen: account and sign-out, library, audio, handover,
+/// the Jelly Jams Backend sheet, default playback (iOS/tvOS), and about.
 ///
 /// On macOS this is the content of the `Settings` scene — the standard
 /// settings window, opened from the app menu with ⌘, or from ``AccountMenu``.
@@ -33,7 +33,7 @@ struct SettingsView: View {
                 #if os(tvOS)
                 // tvOS has no scroll-away navigation bar, and a pinned glass bar
                 // lets rows scroll up behind it — the focus-scroll safe-area
-                // feedback the library sections sidestep with ``TVScrollingBar``.
+                // feedback the library sections sidestep with ``TVScrollingBarSlot``.
                 // Hide the bar and let the title ride the scrolling content
                 // instead; the remote's Menu button still dismisses.
                 .toolbarVisibility(.hidden, for: .navigationBar)
@@ -70,7 +70,7 @@ struct SettingsView: View {
         #else
         form
             .formStyle(.grouped)
-            // Ideal rather than fixed: a fixed frame is what makes a settings
+            // Flexible rather than fixed: a fixed frame is what makes a settings
             // window refuse to resize. The minimums stop it being dragged
             // narrower than the toggle labels or shorter than a couple of rows;
             // the grouped form scrolls below that.
@@ -205,9 +205,10 @@ struct SettingsView: View {
     }
     #endif
 
-    /// Signing out swaps the app shell for onboarding. On iOS the sheet is
-    /// hosted by that shell, so it is dismissed first — both so it animates out
-    /// over the screen it belongs to and to clear the flag driving it.
+    /// Signing out swaps the app shell for onboarding. On iOS and tvOS the
+    /// sheet is hosted by that shell, so it is dismissed first — both so it
+    /// animates out over the screen it belongs to and to clear the flag
+    /// driving it.
     private func signOut() {
         #if !os(macOS)
         dismiss()

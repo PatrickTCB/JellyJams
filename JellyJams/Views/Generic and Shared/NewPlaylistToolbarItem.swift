@@ -75,8 +75,9 @@ private struct NewPlaylistModifier: ViewModifier {
 }
 
 extension View {
-    /// Adds a New Playlist toolbar button (⌘N) that prompts for a name and
-    /// creates an empty playlist.
+    /// Adds a New Playlist toolbar button (⌘N on macOS and iOS/iPadOS; also
+    /// surfaced in tvOS's scrolling bar) that prompts for a name and creates
+    /// an empty playlist.
     func newPlaylistToolbarItem(onCreated: @escaping () async -> Void) -> some View {
         modifier(NewPlaylistModifier(onCreated: onCreated))
     }

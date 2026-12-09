@@ -93,8 +93,8 @@ struct ItemContextMenu: ViewModifier {
             Label("Add to Playlist", systemImage: "text.badge.plus")
         }
 
-        // Bans only appear for the kinds that can be banned, and only while
-        // the backend can take them; playlists offer neither.
+        // Bans only appear for items that can be banned (albums and artists —
+        // not playlists or genres), and only while the backend can take them.
         BanMenu(item: item)
 
         // The artist page loads from the server, so browsing downloads

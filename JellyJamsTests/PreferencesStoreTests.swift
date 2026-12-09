@@ -68,9 +68,8 @@ final class PreferencesStoreTests: XCTestCase {
         XCTAssertFalse(store.isBackendConfigured)
     }
 
-    /// The settings field edits the address directly, so a half-typed host
-    /// survives a relaunch rather than vanishing; only a save turns anything
-    /// on.
+    /// Storing a backend address persists it across relaunches; only
+    /// `recordRegistration` activates the backend features.
     func testEditingTheBackendAddressSurvivesRelaunch() {
         PreferencesStore(defaults: defaults).jellyJamsBackendAddress = "http://192.168.0.10:8000"
 
@@ -80,9 +79,9 @@ final class PreferencesStoreTests: XCTestCase {
         )
     }
 
-    /// A successful save records both halves of what the backend said — the
-    /// address it was reached at and the ending its mixtapes carry — and the
-    /// feature runs on them from then on.
+    /// A successful registration records everything the backend reported —
+    /// the address it was reached at, the ending its mixtapes carry, and the
+    /// server playlist name — and the feature runs on them from then on.
     func testRegistrationSurvivesRelaunch() {
         let store = PreferencesStore(defaults: defaults)
         store.recordRegistration(address: "https://backend.example.net", suffix: "_jams", playlist: "Server Mix")

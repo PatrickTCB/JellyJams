@@ -543,7 +543,7 @@ final class HandoverResumeTests: XCTestCase {
         XCTAssertEqual(restored.listenId, listen, "A restored listen keeps its identity")
 
         // Strip the id the way a pre-listen-id build's saved state lacks it.
-        // The restore consumed the saved state, so save it again first.
+        // Re-save from `player` so we modify a clean snapshot of its listen.
         player.savePlaybackState()
         let data = try XCTUnwrap(UserDefaults.standard.data(forKey: key))
         var json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])

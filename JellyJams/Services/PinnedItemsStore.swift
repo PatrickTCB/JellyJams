@@ -106,8 +106,9 @@ final class PinnedItemsStore {
     }
 
     private let defaults: UserDefaults
-    /// Every account's pins, as persisted. Only the active account's slice is
-    /// published; the rest is kept so signing back in restores it.
+    /// Persisted pins keyed by account. Only the active account's slice is
+    /// published; ``forgetEverything()`` wipes the whole dictionary on
+    /// sign-out.
     @ObservationIgnored private var stored: [String: [PinnedItem]] = [:]
     @ObservationIgnored private var accountKey: String?
 

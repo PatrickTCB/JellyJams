@@ -5,10 +5,9 @@ import Foundation
 /// Plays a song, album, artist or playlist from the Jellyfin library.
 ///
 /// Siri fills ``audioEntity`` by resolving the request through
-/// ``AudioEntity/AudioSearchQuery``, then this intent decides what the
-/// queue looks like: a single song plays alone, an album or playlist plays
-/// from its first track, and an artist shuffles their whole catalogue. A
-/// plain "play" request replaces whatever is currently playing.
+/// ``AudioEntity/AudioSearchQuery``, then ``SiriPlayback`` builds and starts
+/// the queue (applying any requested shuffle, repeat, or queue-insertion
+/// location).
 @AppIntent(schema: .audio.playAudio)
 struct PlayAudioIntent: AudioPlaybackIntent {
     static let title: LocalizedStringResource = "Play Music"

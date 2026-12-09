@@ -51,7 +51,8 @@ struct TextToTunesSheet: View {
         .frame(minWidth: 380, minHeight: 360)
         #endif
         .overlay {
-            // One request at a time: the button that started it shows the wait.
+            // One request at a time: this overlay shows the wait while the Play
+            // button is disabled.
             if isRequesting {
                 ProgressView("Finding tunes…")
                     .padding()

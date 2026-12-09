@@ -142,8 +142,9 @@ final class JellyJamsBackendSettingsModelTests: XCTestCase {
     }
 
     /// Online is the gate; registered is the *content* behind it. Before a
-    /// registration the backend has no account to ask about, so the blend is
-    /// not fetched at all and the switch waits for the Save above.
+    /// registration the backend has no account to ask about, so neither the
+    /// Server Playlist nor the mixtape limits are fetched, and the controls
+    /// wait for Sign In / Verify above.
     func testOnlineButUnregisteredAsksNothingAboutTheBlend() async {
         let recorder = RequestRecorder()
         URLProtocolStub.handler = { request in

@@ -2,9 +2,9 @@ import SwiftUI
 
 /// Adds the standard "Refresh" toolbar button to a browsing screen.
 ///
-/// The button is for pointer-and-keyboard contexts that have no pull-to-refresh
-/// gesture: always on macOS, and on iPad (regular width) but not iPhone, where
-/// the list is pulled down instead.
+/// The button is for contexts that have no pull-to-refresh gesture: always on
+/// macOS and tvOS (where it also feeds ``TVScrollingBarSlot``), and on iPad
+/// (regular width) but not iPhone, where the list is pulled down instead.
 private struct RefreshToolbarModifier: ViewModifier {
     var isAvailable = true
     let refresh: () async -> Void
@@ -42,7 +42,8 @@ private struct RefreshToolbarModifier: ViewModifier {
 }
 
 extension View {
-    /// Adds a Refresh toolbar button (⌘R) on platforms without pull-to-refresh.
+    /// Adds a Refresh toolbar button (⌘R on macOS and iPadOS) on platforms
+    /// without pull-to-refresh, and publishes the action to tvOS's scrolling bar.
     /// Pass `isAvailable: false` to suppress it (e.g. offline content that
     /// cannot reload).
     func refreshToolbarItem(isAvailable: Bool = true, _ refresh: @escaping () async -> Void) -> some View {

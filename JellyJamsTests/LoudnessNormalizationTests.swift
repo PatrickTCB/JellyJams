@@ -29,7 +29,7 @@ final class LoudnessNormalizationTests: XCTestCase {
     }
 
     /// A negative gain means the track was measured loud and should come down,
-    /// not up — the multiplier has to land below the neutral `1`.
+    /// not up — the negative dB value must be preserved rather than clamped.
     func testANegativeGainLowersTheTrackRatherThanRaisingIt() {
         let track = BaseItemDto(id: "t", name: "Track", normalizationGain: -3.5, type: .audio)
 

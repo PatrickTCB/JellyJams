@@ -64,9 +64,9 @@ struct JellyJamsShortcuts: AppShortcutsProvider {
 
          // Open-ended Text to Tunes: a free-text description goes to the
          // backend rather than the library, so the placeholder takes any
-         // spoken words — the one play phrase here is not anchored to a
-         // named item. `MusicDescriptionEntity` echoes what it is handed,
-         // which is what lets the phrase interpolate open-ended text.
+         // spoken words — the phrases here are not anchored to a named item.
+         // `MusicDescriptionEntity` echoes what it is handed, which is what
+         // lets the phrases interpolate open-ended text.
          // Phrases are build-time metadata that cannot be conditioned on a
          // configured backend — the intent itself is what refuses without
          // one, see ``PlayDescribedMusicIntent``.
@@ -98,8 +98,9 @@ struct JellyJamsShortcuts: AppShortcutsProvider {
              systemImageName: "text.quote"
           )
 
-         // Named-item plays; the spoken placeholder binds to the entity's
-        // `EntityStringQuery` through the `\(self.$x)` parameter form.
+         // Named-item plays; the spoken placeholder binds through the
+         // `\(\.$x)` parameter form, matching values offered by
+         // `suggestedEntities()`.
         AppShortcut(
             intent: PlaySongIntent(),
             phrases: [

@@ -3,9 +3,10 @@ import XCTest
 @testable import JellyJams
 
 /// The signed-in launch path the unit-test host never reaches: wiring a
-/// real client, foregrounding (which starts the Bonjour browse), and
-/// starting playback (which starts the advertisement and API server).
-/// Exercises the actual radios on the simulator's network stack.
+/// real client, foregrounding and requesting browsing (which starts the
+/// Bonjour browse), and starting playback (which starts the advertisement
+/// and API server). Exercises the actual radios on the simulator's network
+/// stack.
 @MainActor
 final class HandoverLaunchTests: XCTestCase {
     override func setUp() {

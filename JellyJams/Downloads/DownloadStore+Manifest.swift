@@ -432,7 +432,7 @@ extension DownloadStore {
         return backfilled
     }
 
-    /// Re-keys legacy artwork entries onto ``artworkPair(for:)`'s` canonical
+    /// Re-keys legacy artwork entries onto ``artworkPair(for:)``'s canonical
     /// album pair, one entry and one file per album.
     ///
     /// Songs are walked in save order so the first cover saved for an album is

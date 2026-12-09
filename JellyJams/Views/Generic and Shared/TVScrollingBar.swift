@@ -57,7 +57,7 @@ extension EnvironmentValues {
         set { self[TVShellBarActionsKey.self] = newValue }
     }
 
-    /// The refresh action contributed by ``View/refreshToolbarItem(_:)``.
+    /// The refresh action contributed by ``View/refreshToolbarItem(isAvailable:_:)``.
     var tvBarRefresh: (() async -> Void)? {
         get { self[TVBarRefreshKey.self] }
         set { self[TVBarRefreshKey.self] = newValue }

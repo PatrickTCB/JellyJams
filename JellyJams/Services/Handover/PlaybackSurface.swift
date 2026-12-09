@@ -67,8 +67,9 @@ extension PlayerController: PlaybackSurface {
 
 /// Chooses which playback the player UI follows: the remote session being
 /// monitored when there is one, else this device's own player. Owned by
-/// ``HandoverService``, which sets ``monitor`` as sessions are picked up and
-/// let go; the views observe the router and read ``surface``.
+/// ``AppServices`` and driven by ``HandoverService``, which sets ``monitor``
+/// as sessions are picked up and let go; the views observe the router and
+/// read ``surface``.
 @MainActor
 @Observable
 final class PlaybackRouter {

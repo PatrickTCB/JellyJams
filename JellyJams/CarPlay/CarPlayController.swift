@@ -8,8 +8,7 @@ import UIKit
 /// A single shared instance is configured from the SwiftUI app — which owns the
 /// service objects — and connected from ``CarPlaySceneDelegate`` when CarPlay
 /// attaches. The root is a ``CPTabBarTemplate`` with Home (the default tab,
-/// the user's pinned items), Favourites, Downloads and Library, mirroring the
-/// iOS Music app and the phone app's own tab order. Each tab is a
+/// the user's pinned items), Favourites, Downloads and Library. Each tab is a
 /// ``CPListTemplate`` whose rows push item lists; selecting a track starts
 /// playback and presents the system Now Playing template.
 @MainActor
@@ -324,7 +323,8 @@ final class CarPlayController: NSObject {
 
     // MARK: - Row builders
 
-    /// A "Shuffle" row shown at the top of each tab, above the navigation rows.
+    /// A "Shuffle" row shown at the top of the Favourites, Downloads, and
+    /// Library tabs, above the navigation rows.
     private func shuffleItem(_ title: String, action: @escaping () -> Void) -> CPListItem {
         let item = CPListItem(text: title, detailText: nil, image: UIImage(systemName: "shuffle"))
         item.handler = { _, completion in

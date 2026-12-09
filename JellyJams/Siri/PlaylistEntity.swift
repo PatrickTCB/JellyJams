@@ -14,7 +14,8 @@ enum PlaylistOwnerUnion {
 /// A playlist in the Jellyfin library, in the form Siri understands.
 ///
 /// Schema properties are computed from the stored ``item`` snapshot. An entity
-/// with no item is a synthetic playlist — see ``FavouriteSongsPlaylist``.
+/// with no item is a synthetic playlist (``FavouriteSongsPlaylist``,
+/// ``DefaultPlaybackPlaylist``, or ``TextToTunesPlaylist``).
 @AppEntity(schema: .audio.playlist)
 struct PlaylistEntity {
     static let defaultQuery = PlaylistQuery()
