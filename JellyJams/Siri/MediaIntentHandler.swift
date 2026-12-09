@@ -89,9 +89,10 @@ final class MediaIntentHandler: NSObject, INPlayMediaIntentHandling {
         for intent: INPlayMediaIntent,
         with completion: @escaping ([INPlayMediaMediaItemResolutionResult]) -> Void
     ) {
-        let mediaType = intent.mediaSearch?.mediaType
-        let name = intent.mediaSearch?.mediaName?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let artist = intent.mediaSearch?.artistName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let search = intent.mediaSearch
+        let mediaType = search?.mediaType
+        let name = Self.searchName(from: search)
+        let artist = Self.normalized(search?.artistName)
         let done = OneShot(call: completion)
 
         Task {
@@ -142,12 +143,15 @@ final class MediaIntentHandler: NSObject, INPlayMediaIntentHandling {
     }
 
     @MainActor
-    private static func found(
+    static func found(
         mediaType: INMediaItemType?,
         name: String?,
         artist: String?,
         client: JellyfinService
     ) async throws -> [SiriCandidate] {
+        let name = Self.normalized(name)
+        let artist = Self.normalized(artist)
+
         // A remembered lyric line ("that goes …", "with the lyrics …") is
         // not a name: the markers ride along when Siri binds the request
         // to a play template, and only the backend's lyric search can
@@ -165,21 +169,21 @@ final class MediaIntentHandler: NSObject, INPlayMediaIntentHandling {
             }
             return found
         case .album:
-            return try await SiriAudioSearch.search(kind: .album, matching: name ?? "", client: client)
+            return try await SiriAudioSearch.search(kind: .album, matching: name ?? "", artist: artist, client: client)
         case .artist:
             return try await SiriAudioSearch.search(kind: .artist, matching: artist ?? name ?? "", client: client)
         case .song:
             if let lyricLine, let fallback = LyricMatchPlaylist.fallbackCandidate(for: lyricLine) {
                 return [fallback]
             }
-            return try await SiriAudioSearch.search(kind: .song, matching: Self.titleQuery(name, artist: artist), client: client)
+            return try await SiriAudioSearch.search(kind: .song, matching: name ?? "", artist: artist, client: client)
         default:
             if let name {
                 if let lyricLine, let fallback = LyricMatchPlaylist.fallbackCandidate(for: lyricLine) {
                     return [fallback]
                 }
-                let phrase = Self.titleQuery(name, artist: artist)
-                let found = try await SiriAudioSearch.search(matching: phrase, client: client)
+                let found = try await SiriAudioSearch.search(matching: name, artist: artist, client: client)
+                let phrase = artist.map { "\(name) by \($0)" } ?? name
                 if found.isEmpty, let fallback = TextToTunesPlaylist.fallbackCandidate(for: phrase) {
                     // The library has nothing for these free-form words, so
                     // they read as a description rather than a name — the
@@ -200,15 +204,24 @@ final class MediaIntentHandler: NSObject, INPlayMediaIntentHandling {
         }
     }
 
-    /// Joins the search parts the way the pipeline expects them: "Title by
-    /// Artist" for the split, plain title otherwise.
-    private static func titleQuery(_ name: String?, artist: String?) -> String {
-        switch (name, artist) {
-        case let (name?, artist?): "\(name) by \(artist)"
-        case let (name?, nil): name
-        case let (nil, artist?): artist
-        case (nil, nil): ""
+    private static func normalized(_ text: String?) -> String? {
+        guard let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else {
+            return nil
         }
+        return trimmed
+    }
+
+    /// Reads the item title from `INMediaSearch`, falling back to `albumName`
+    /// for album requests where SiriKit populates `albumName` instead of `mediaName`.
+    private static func searchName(from search: INMediaSearch?) -> String? {
+        if let mediaName = normalized(search?.mediaName) {
+            return mediaName
+        }
+        if search?.mediaType == .album {
+            return normalized(search?.albumName)
+        }
+        return nil
     }
 
     // MARK: Handling

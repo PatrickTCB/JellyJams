@@ -53,7 +53,7 @@ struct SiriMediaRequest: Sendable {
     /// read-only, attached by the system at delivery.
     init(intent: INPlayMediaIntent?, userInfo: [AnyHashable: Any]?) {
         let search = intent?.mediaSearch
-        name = search?.mediaName ?? userInfo?[Self.nameKey] as? String
+        name = Self.searchName(from: search) ?? userInfo?[Self.nameKey] as? String
         artist = search?.artistName ?? userInfo?[Self.artistKey] as? String
         if let raw = search?.mediaType.rawValue ?? userInfo?[Self.mediaTypeKey] as? Int {
             mediaType = INMediaItemType(rawValue: raw)
@@ -79,10 +79,22 @@ struct SiriMediaRequest: Sendable {
     /// the intent itself carries.
     static func userInfo(for search: INMediaSearch?) -> [String: Any] {
         var info: [String: Any] = [:]
-        if let name = search?.mediaName { info[nameKey] = name }
+        if let name = Self.searchName(from: search) { info[nameKey] = name }
         if let artist = search?.artistName { info[artistKey] = artist }
         if let mediaType = search?.mediaType { info[mediaTypeKey] = mediaType.rawValue }
         return info
+    }
+
+    private static func searchName(from search: INMediaSearch?) -> String? {
+        if let mediaName = search?.mediaName, !mediaName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return mediaName
+        }
+        if search?.mediaType == .album,
+           let albumName = search?.albumName,
+           !albumName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return albumName
+        }
+        return nil
     }
 }
 #endif

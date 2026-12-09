@@ -34,7 +34,10 @@ final class PlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling {
         with completion: @escaping ([INPlayMediaMediaItemResolutionResult]) -> Void
     ) {
         let search = intent.mediaSearch
-        let title = search?.mediaName ?? search?.artistName ?? "Music"
+        let title = search?.mediaName
+            ?? (search?.mediaType == .album ? search?.albumName : nil)
+            ?? search?.artistName
+            ?? "Music"
         let item = INMediaItem(
             identifier: SiriMediaRequest.passThroughIdentifier(),
             title: title,
