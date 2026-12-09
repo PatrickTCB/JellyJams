@@ -461,28 +461,14 @@ final class CarPlayController: NSObject {
         }
     }
 
-    private func fetchOnline(_ query: LibraryQuery, limit: Int) async -> [BaseItemDto] {
-        guard let session else { return [] }
-        do {
-            let result = try await session.library.page(query, startIndex: 0, limit: limit)
-            return result.items ?? []
-        } catch {
-            return []
-        }
-    }
-
-    /// How many songs an online shuffle row plays — the same sample size the
-    /// Jellyfin web client's shuffle uses.
-    private static let shuffleLimit = 300
-
     /// Plays a random sample of the list. The server picks the sample
     /// (`sortBy: .random`), so a huge library is never paged through, and
     /// playback starts with shuffle on because the row says "Shuffle".
     private func shuffleOnline(_ list: LibraryList) {
-        guard let player else { return }
+        guard let player, let session else { return }
         Task {
-            let songs = await fetchOnline(LibraryQuery(list: list, sortBy: .random), limit: Self.shuffleLimit)
-            guard !songs.isEmpty else { return }
+            guard let songs = try? await session.library.shuffleSample(for: list),
+                  !songs.isEmpty else { return }
             player.play(songs, shuffled: true)
             pushNowPlaying()
         }
