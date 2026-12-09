@@ -1,12 +1,10 @@
 # Jelly Jams
 
-![Logo for Jelly Jams App. A casette tape that says Jelly Jams in a hand written stye](JellyJams/Resources/Assets.xcassets/macOS.appiconset/JellyJam-iOS-Default-128x128@2x.png)
+![Logo for Jelly Jams App. A cartoon cassette tape on a pink background](JellyJams/Resources/Assets.xcassets/macOS.appiconset/JellyJam-iOS-Default-128x128@2x.png)
 
-A native **SwiftUI** music client for [Jellyfin](https://jellyfin.org), running on
-**macOS**, **iPadOS**, **iOS**, and **tvOS** from a single multiplatform target.
+A native **SwiftUI** music client for [Jellyfin](https://jellyfin.org), running on **macOS**, **iPadOS**, **iOS**, and **tvOS** from a single multiplatform app target (plus a companion Siri extension on tvOS).
 
-**macOS:** download the latest [release](https://github.com/PatrickTCB/JellyJams/releases) —
-the app updates itself via [Sparkle](https://sparkle-project.org).
+**macOS:** download the latest [release](https://github.com/PatrickTCB/JellyJams/releases) — the app updates itself via [Sparkle](https://sparkle-project.org).
 
 **iOS:** Get it on the App Store. I also aspire to have it on AltStore.
 
@@ -18,78 +16,89 @@ the app updates itself via [Sparkle](https://sparkle-project.org).
     height="60"/>
 </a>
 
-All communication with Jellyfin is done using their official SDK [`jellyfin-sdk-swift`](https://github.com/jellyfin/jellyfin-sdk-swift).
+Jelly Jams is a fully featured Jellyfin music app on Apple platforms. I try to lean into everything I can get by committing to Apples platforms in a big way. The UI is done in SwiftUI, and for Jellyfin functions I rely entirely on the excellent official SDK [`jellyfin-sdk-swift`](https://github.com/jellyfin/jellyfin-sdk-swift).
 
-As of v1.5, I think this generally usable. It's been my only music player for 3 months now and 
-I am officially not embarassed at the thought of people who know me in real life using it.
-
-## Roadmap / ToDo List
-No guarantee I'll do any of these things in the next version, but these are all features that 
-seem kind of fun and so I will do them at some point.
-
-* transcoding
-* gapless/crossfade
-* sleep timer
-* widgets
-
-There's no planned public Test Flight beta or anything like that. The cutting edge is and will 
-always be the Mac version released here, with the App Store version being a little more stable. 
-So if you want stability on the Mac, you should be able to run the iPad version from the App 
-Store without issue.
+There are a couple of features that require my [Jelly Jams Backend](https://github.com/PatrickTCB/JellyJamsBackend), but the app doesn't require anything beyond a Jellyfin server.
 
 ## What's in the app
 
-It's a music player. You've got all the basics for library navigation, downloads, etc all work. 
-This list below is basically the special list of features I think are the most fun.
+It's a music player. You've got all the basics for library navigation, Quick Connect sign-in (with QR codes on Apple TV and multi-user tvOS profile support), synced lyrics, Instant Mix, pinned Home items, loudness normalization, and more. The list below highlights the features I think are the most fun.
 
-### Real Siri integration with or without Apple Intelligence
-Once you give Siri permission to use your Jelly Jams data you can say "Hey Siri play the song 
-Night is Calling by Dominum" and it should work.
-You can ask for artists, albums, songs, or playlists. 
+### Handover & Apple Handoff
+Control or move playback across your devices on the local network — even across different Apple IDs, as long as they're signed into the same Jellyfin account. Pick another active device from
+the handover menu to see its live progress and queue, steer its playback remotely, or move the session onto your current device at the exact playhead position. On iOS, iPadOS, and macOS,
+tapping the system Handoff icon also moves the live session over LAN. You can set a custom handover device name in Settings.
 
-You can also set a default action for when you say "Hey Siri, play some music using Jelly Jams".
+### Real Siri integration with or without Apple Intelligence (iOS, iPadOS & tvOS)
+Once you give Siri permission to use your Jelly Jams data you can say "Hey Siri, play the song Night is Calling by Dominum using Jelly Jams" and it should work. Once you've asked for music "using Jelly Jams" a few times, you can even drop that part of the request and Siri will know what to do. I can't say how many times that will take, because Apple doesn't let users specify what they want their default music app to be. For me, it took a couple of days but my wife was able to stop saying "using Jelly Jams" after her 3rd request so your mileage my vary here.
+
+You can ask for artists, albums, songs, playlists, or "Favourite Songs" (on iOS, iPadOS and Apple TV).
+
+You can also set a default action in Settings for when you say "Hey Siri, play some music using Jelly Jams" — defaulting to Favourite Songs shuffle, or any song, album, artist, or playlist
+with your chosen shuffle and repeat settings. When connected to the optional Jelly Jams Backend, Siri can also find songs by remembered lyrics ("Play the song that goes…") or generate a queue from a description ("Play music that sounds like…", or automatically as a fallback when a request doesn't match your library).
+
+#### Apple Intelligence / Siri AI
+In theory, you have can be more flexible in how you request. Check out [JellyJams/Siri/](JellyJams/Siri/) to see all the [AppIntents](https://developer.apple.com/documentation/appintents) I setup. In iOS 27.3, there's [even more options for Siri integration](https://developer.apple.com/documentation/appintents/siri-ai-developer-preview), but I am in the EU where these features don't exist so it'll take me a little bit to build them. However, I do intend to adopt literally everything I can. So expect Jelly Jams to increasingly expose more features via Siri commands.
+
+For now, you can start, stop, skip, control AirPlay output, and get the name of the song currently playing. Those should all work on any device with any kind of Siri. As I adopt fancier Siri integrations, I'll add info here and/or on my website about any limitations that exist.
+
+### CarPlay (iOS)
+Full CarPlay support with Home (your pinned items), Favourites, Downloads (completely offline), and Library tabs, plus one-tap Shuffle rows and paged browsing. Should be enough screens that you can do what you want to while driving.
+
+### Offline downloads (iOS, iPadOS & macOS)
+Download songs, albums, artists, playlists, or genres with cached artwork for fully offline browsing and playback — the app switches to Downloads automatically when your server isn't
+reachable. On iOS, downloads run on a background session so they continue while the app is suspended, with live throughput/progress, disk-usage totals, and a "Complete Albums Only" filter. (Downloads are intentionally omitted on tvOS, where the OS can purge local storage without warning.)
+
+### Optional [Jelly Jams Backend](https://github.com/PatrickTCB/JellyJamsBackend) integration
+Connect to the optional companion service via Quick Connect (without ever sharing your Jellyfin access token) to unlock:
+
+* **Mixtapes** — a dedicated Mixtapes library section and Home quick links, a Mixtape Composer for creating and managing custom tape recipes, and per-album/per-artist repeat limits.
+* **Text to Tunes** — describe what you want to hear from the Home screen sparkles button (or Siri) to generate and play a queue from your library.
+* **Lyric Search** — find songs by remembered lyrics right in Search or through Siri.
+* **Infinite Queue** — automatically extends your queue when it nears the end (toggleable in Now Playing and Settings, including on remotely controlled devices).
+* **Server Playlist** — opt into a shared playlist blended across opted-in users on your server.
+* **Bans** — ban songs, albums, or artists from generated playlists from any context menu or the player header, and manage or reset them in Settings.
 
 ### Context menus everywhere
-Right-click on macOS, long-press on iOS and iPadOS — play, shuffle, play next, add
-to queue, add to playlist, and more!
+Right-click on macOS, long-press on iOS, iPadOS, and tvOS — play, shuffle, play next, add to queue, Instant Mix, add to playlist, pin to Home, view lyrics, download (iOS/macOS), ban (when connected to the backend), and more!
 
 ### Swipe actions on iOS
-You can swipe songs in basically any list where you see them on iOS in order to access 
-likely quick actions.
+You can swipe songs in basically any list where you see them on iOS to quickly favourite, play next, add to queue, or remove from a playlist.
 
-### Lock screen, Control Center, and media-key control via `MPRemoteCommandCenter`
-This helps with the Siri integration and allowing you do stuff like control speaker usage. 
-So if you're listening on your homepode in you dungeon and want to also here the music in 
-the atrium you can say "Hey Siri, play the music in the atrium too" and it should work.
+### Lock screen, Control Center, AirPlay, and media-key control via `MPRemoteCommandCenter`
+Full Now Playing integration (including lock-screen favourite toggling, AirPlay on iOS, and background audio under the tvOS screen saver). This helps with Siri integration and lets you control speaker usage too — so if you're listening on your HomePod in your dungeon and want to also hear the music in the green house you can say "Hey Siri, play the music in the green house too" and it should work.
 
-### Native macOS **Controls** menu with keyboard shortcuts
-I'm a huge keyboard shortcut guy. So these are on top of normal media key controls and 
-meant to make browsing your library with the keyboard a breeze.
+### Native **Controls** menu & keyboard shortcuts (macOS and iPadOS)
+I'm a huge keyboard shortcut guy. These are on top of normal media key controls and are meant to make browsing your library with the keyboard a breeze.
 
 | Shortcut | Action |
 | --- | --- |
 | ⌘↩ | Play / Pause |
+| Space | Play / Pause (in Now Playing) |
 | ⌘→ | Next track |
 | ⌘← | Previous track |
 | ⌘⇧S | Toggle shuffle |
 | ⌘⇧R | Cycle repeat mode |
+| ⌘N | New playlist (or new mixtape in Mixtapes) |
 | ⌘R | Refresh current view |
 | ⌘, | Open Settings |
+| ⌘? | Open Jelly Jams Help (macOS) |
+| ⇧↑ / ⇧↓ | Extend track selection (macOS) |
+| Esc | Clear track selection (macOS) |
 
 ## Requirements
 
-* **macOS** with **Xcode 16 or later**
+* **macOS** with **Xcode 27 or later**
 * **[XcodeGen](https://github.com/yonaskolb/XcodeGen)** — `brew install xcodegen`
-* A **Jellyfin server**. The pinned SDK is generated from the **Jellyfin 12** API, so a
-  Jellyfin 12 server is expected.
+* A **Jellyfin server**. The SDK (`jellyfin-sdk-swift` 3.3.1+) is generated from the
+  **Jellyfin 12** API, so a Jellyfin 12 server is expected.
 * Deployment targets are **macOS 27**, **iOS/iPadOS 27**, and **tvOS 27**
 
 ## Building
 
 ### 1. Generate the Xcode project
 
-`JellyJams.xcodeproj` is generated from `project.yml` and is deliberately **not**
-committed, so you must generate it after cloning:
+`JellyJams.xcodeproj` is generated from `project.yml` and is deliberately **not**k committed, so you must generate it after cloning:
 
 ```bash
 git clone https://github.com/PatrickTCB/JellyJams.git
@@ -97,13 +106,11 @@ cd JellyJams
 xcodegen generate
 ```
 
-You should only need to do this once. You manage your `.xcodeproj` file as normal
-once it's generated. 
+You should only need to do this once. You manage your `.xcodeproj` file as normal once it's generated.
 
 ### 2. Set your signing team
 
-The project uses an environment variable for the Apple Developer Team ID to keep 
-it portable. Before generating the project, set your team ID in your shell (e.g., in `~/.zshrc`):
+The project uses an environment variable for the Apple Developer Team ID to keep it portable. Before generating the project, set your team ID in your shell (e.g., in `~/.zshrc`):
 
 ```bash
 export DEVELOPMENT_TEAM=YOUR_TEAM_ID
@@ -115,24 +122,16 @@ A free Apple ID gives you a personal team, which is enough to build and run loca
 
 ### 3. Set the handover key (optional)
 
-Handover — controlling or moving playback between your devices — needs a transport
-key baked into the build. If you want your build to do handover, set these before
-running `xcodegen generate`:
+Handover — controlling or moving playback between your devices — needs a transport key baked into the build. If you want your build to do handover, set these before running `xcodegen generate`:
 
 ```bash
 export HANDOVER_AUTH_KEY="$(openssl rand -hex 32)"
 export HANDOVER_AUTH_KV=1
 ```
 
-Leave them unset and everything still builds and runs — the app just quietly has
-no handover (no advertising, no browsing). The tests don't need the key; they
-install their own.
+Leave them unset and everything still builds and runs — the app just quietly has no handover (no advertising, no browsing). The tests don't need the key; they install their own.
 
-One catch: **every device you want talking handover must be built with the same
-key**. Generate it once and keep it around (e.g., in `~/.zshrc`) rather than
-minting a fresh one per build — devices built with different keys find each other
-but can't read each other's credentials. If you ever do rotate the key, bump
-`HANDOVER_AUTH_KV` so peers can tell the skew apart from garbage.
+One catch: **every device you want talking handover must be built with the same key**. Generate it once and keep it around (e.g., in `~/.zshrc`) rather than minting a fresh one per build — devices built with different keys find each other but can't read each other's credentials. If you ever do rotate the key, bump `HANDOVER_AUTH_KV` so peers can tell the skew apart from garbage.
 
 ### 4. Build and run
 
@@ -144,8 +143,7 @@ Then just use the standard Xcode tools to build test versions of the app.
 
 ## Testing
 
-I had different LLMs write me a huge number of tests. You can run them with ⌘U and while
-not perfect, they're reliable enough to catch mistakes that I make or have made.
+I had different LLMs write me a huge number of tests. You can run them with ⌘U and while not perfect, they're reliable enough to catch mistakes that I make or have made.
 
 ## License
 
@@ -153,10 +151,7 @@ Mozilla Public License 2.0 — see [LICENSE](LICENSE).
 
 ## Finamp
 
-Jelly Jams is obviously not a fork or clone of the [Finamp](https://github.com/finamp-app/finamp) 
-but I have poured over their code extensively. It's a great app that I have consulted countless
-times to see real world examples of somebody working with the Jellyfin API as well as inspiration
-for layout and design.
+Jelly Jams is obviously not a fork or clone of the [Finamp](https://github.com/finamp-app/finamp), but I have poured over their code extensively. It's a great app that I have consulted countless times to see real world examples of somebody working with the Jellyfin API as well as inspiration for layout and design.
 
 ## Icon
 
