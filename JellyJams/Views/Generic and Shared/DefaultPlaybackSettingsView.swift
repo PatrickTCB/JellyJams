@@ -1,8 +1,8 @@
+#if !os(macOS)
 import SwiftUI
 
-/// Chooses what an open-ended play request starts: the item Siri plays for
-/// "play some music" and the system play button starts when nothing is
-/// queued, plus its shuffle and repeat settings.
+/// Chooses what Siri plays for open-ended "play some music" requests, plus
+/// its shuffle and repeat settings.
 ///
 /// Unset means the built-in favourites shuffle, which stays pinned at the top
 /// of the sheet so it is always one tap away. Items are found with the
@@ -88,7 +88,7 @@ struct DefaultPlaybackSettingsView: View {
         } header: {
             Text("Current")
         } footer: {
-            Text("What Siri starts for \"play some music\" requests, and what the play button starts when nothing is queued. An artist's catalogue always shuffles.")
+            Text("What Siri starts for \"play some music\" requests. An artist's catalogue always shuffles.")
         }
     }
 
@@ -216,3 +216,4 @@ struct DefaultPlaybackSettingsView: View {
         }
     }
 }
+#endif

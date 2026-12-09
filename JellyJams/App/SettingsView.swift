@@ -16,8 +16,8 @@ struct SettingsView: View {
     @Environment(PreferencesStore.self) private var preferences
     #if !os(macOS)
     @Environment(\.dismiss) private var dismiss
-    #endif
     @State private var isChoosingDefaultPlayback = false
+    #endif
     @State private var isShowingBackendSettings = false
 
     private var appVersion: String {
@@ -151,6 +151,7 @@ struct SettingsView: View {
                 Text("The companion / sidecar service behind generated features like Mixtapes and the Server Playlist '\(preferences.serverPlaylist)'. Its settings check in with the backend as they open — unreachable, they show what was last saved.")
             }
 
+            #if !os(macOS)
             Section {
                 Button {
                     isChoosingDefaultPlayback = true
@@ -158,8 +159,9 @@ struct SettingsView: View {
                     LabeledContent("Default Playback", value: defaultPlaybackSummary)
                 }
             } footer: {
-                Text("What Siri starts for \"play some music\" requests, and what the play button starts when nothing is queued.")
+                Text("What Siri starts for \"play some music\" requests.")
             }
+            #endif
 
             Section("About") {
                 #if os(tvOS)
@@ -173,9 +175,11 @@ struct SettingsView: View {
                 #endif
             }
         }
+        #if !os(macOS)
         .sheet(isPresented: $isChoosingDefaultPlayback) {
             DefaultPlaybackSettingsView()
         }
+        #endif
         .sheet(isPresented: $isShowingBackendSettings) {
             JellyJamsBackendSettingsView()
         }
@@ -187,6 +191,7 @@ struct SettingsView: View {
         preferences.isBackendConfigured ? "Registered" : "Not registered"
     }
 
+    #if !os(macOS)
     private var defaultPlaybackSummary: String {
         guard let setting = preferences.defaultPlayback else { return "Favourite Songs" }
         var summary = "\(setting.title) (\(setting.kind.label))"
@@ -198,6 +203,7 @@ struct SettingsView: View {
         }
         return summary
     }
+    #endif
 
     /// Signing out swaps the app shell for onboarding. On iOS the sheet is
     /// hosted by that shell, so it is dismissed first — both so it animates out
