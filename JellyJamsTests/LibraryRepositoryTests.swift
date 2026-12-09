@@ -95,6 +95,60 @@ final class LibraryRepositoryTests: XCTestCase {
         XCTAssertEqual(request.value(for: "sortOrder"), "Ascending")
     }
 
+    // MARK: - Shuffle sample
+
+    func testShuffleSampleForSongsRequestsRandomAudioUpToLimit() async throws {
+        URLProtocolStub.handler = { [recorder] request in
+            recorder.record(request)
+            let payload = itemsPayload([("song-2", "Audio"), ("song-1", "Audio")])
+            return (try emptyResponse(for: request, statusCode: 200), payload)
+        }
+
+        let songs = try await TestFixtures.stubbedRepository().shuffleSample(for: .songs)
+
+        let request = try XCTUnwrap(recorder.all.first)
+        XCTAssertEqual(recorder.all.count, 1)
+        XCTAssertEqual(request.path, "/jellyfin/Items")
+        XCTAssertEqual(request.values(for: "includeItemTypes"), ["Audio"])
+        XCTAssertEqual(request.value(for: "recursive"), "true")
+        XCTAssertEqual(request.values(for: "sortBy"), ["Random"])
+        XCTAssertEqual(request.value(for: "startIndex"), "0")
+        XCTAssertEqual(request.value(for: "limit"), "300")
+        XCTAssertTrue(request.values(for: "filters").isEmpty)
+        XCTAssertEqual(songs.compactMap(\.id), ["song-2", "song-1"])
+    }
+
+    func testShuffleSampleForFavouriteSongsAddsTheFavouriteFilter() async throws {
+        URLProtocolStub.handler = { [recorder] request in
+            recorder.record(request)
+            let payload = itemsPayload([("fav-1", "Audio")])
+            return (try emptyResponse(for: request, statusCode: 200), payload)
+        }
+
+        let songs = try await TestFixtures.stubbedRepository().shuffleSample(for: .favouriteSongs)
+
+        let request = try XCTUnwrap(recorder.all.first)
+        XCTAssertEqual(recorder.all.count, 1)
+        XCTAssertEqual(request.values(for: "includeItemTypes"), ["Audio"])
+        XCTAssertEqual(request.values(for: "filters"), ["IsFavorite"])
+        XCTAssertEqual(request.values(for: "sortBy"), ["Random"])
+        XCTAssertEqual(request.value(for: "startIndex"), "0")
+        XCTAssertEqual(request.value(for: "limit"), "300")
+        XCTAssertEqual(songs.compactMap(\.id), ["fav-1"])
+    }
+
+    func testShuffleSampleWithZeroLimitNeverReachesTheNetwork() async throws {
+        URLProtocolStub.handler = { [recorder] request in
+            recorder.record(request)
+            return (try emptyResponse(for: request, statusCode: 200), emptyItemsPayload)
+        }
+
+        let songs = try await TestFixtures.stubbedRepository().shuffleSample(for: .songs, limit: 0)
+
+        XCTAssertTrue(songs.isEmpty)
+        XCTAssertTrue(recorder.all.isEmpty)
+    }
+
     // MARK: - Mixtape playlist split
 
     /// The backend's mixtapes are recognised by their name, which Jellyfin
@@ -1108,6 +1162,9 @@ final class LibraryRepositoryTests: XCTestCase {
 
         await assertNotAuthenticated {
             _ = try await repository.page(LibraryQuery(list: .albums), startIndex: 0, limit: 10)
+        }
+        await assertNotAuthenticated {
+            _ = try await repository.shuffleSample(for: .songs)
         }
         await assertNotAuthenticated {
             _ = try await repository.tracks(for: TestFixtures.item(id: "album-id", type: .musicAlbum))
