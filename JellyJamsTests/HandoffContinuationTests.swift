@@ -74,7 +74,8 @@ final class HandoffContinuationTests: XCTestCase {
                 id: "user-id",
                 name: "Tester",
                 serverURL: URL(string: "http://127.0.0.1:9")!,
-                serverName: nil
+                serverName: nil,
+                serverId: "server-id"
             ),
             deviceInfo: TestFixtures.deviceInfo
         )
@@ -111,10 +112,11 @@ final class HandoffContinuationTests: XCTestCase {
             id: "user-id",
             name: "Tester",
             serverURL: URL(string: "http://127.0.0.1:9")!,
-            serverName: nil
+            serverName: nil,
+            serverId: "server-id"
         )
         let payload = PlaybackHandoff.HandoverPayload(
-            fingerprint: HandoverIdentity.fingerprint(userId: user.id, serverURL: user.serverURL),
+            fingerprint: HandoverIdentity.fingerprint(userId: user.id, serverId: user.serverId),
             instance: "source-1"
         )
 
@@ -158,12 +160,13 @@ final class HandoffContinuationTests: XCTestCase {
             id: "user-id",
             name: "Tester",
             serverURL: URL(string: "https://example.com/jellyfin")!,
-            serverName: nil
+            serverName: nil,
+            serverId: "server-id"
         )
 
         // The tap lands first, the session restore after.
         let payload = PlaybackHandoff.HandoverPayload(
-            fingerprint: HandoverIdentity.fingerprint(userId: user.id, serverURL: user.serverURL),
+            fingerprint: HandoverIdentity.fingerprint(userId: user.id, serverId: user.serverId),
             instance: "source-1"
         )
         handover.receiveHandoff(payload)
@@ -228,7 +231,8 @@ final class HandoffContinuationTests: XCTestCase {
             id: "user-id",
             name: "Tester",
             serverURL: URL(string: "https://example.com/jellyfin")!,
-            serverName: nil
+            serverName: nil,
+            serverId: "server-id"
         )
         handover.configure(client: TestFixtures.stubbedClient(), user: user, deviceInfo: TestFixtures.deviceInfo)
         handover.publish(discovered: [HandoverDevice(
@@ -240,7 +244,7 @@ final class HandoffContinuationTests: XCTestCase {
         )])
 
         let moved = await handover.continueHandoff(PlaybackHandoff.HandoverPayload(
-            fingerprint: HandoverIdentity.fingerprint(userId: user.id, serverURL: user.serverURL),
+            fingerprint: HandoverIdentity.fingerprint(userId: user.id, serverId: user.serverId),
             instance: "source-1"
         ))
 

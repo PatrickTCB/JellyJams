@@ -31,7 +31,8 @@ final class HandoverLaunchTests: XCTestCase {
                 id: "user-id",
                 name: "Tester",
                 serverURL: URL(string: "http://127.0.0.1:9")!,
-                serverName: nil
+                serverName: nil,
+                serverId: "server-id"
             ),
             deviceInfo: TestFixtures.deviceInfo
         )
@@ -67,7 +68,8 @@ final class HandoverLaunchTests: XCTestCase {
                 id: "user-id",
                 name: "Tester",
                 serverURL: URL(string: "http://127.0.0.1:9")!,
-                serverName: nil
+                serverName: nil,
+                serverId: "server-id"
             ),
             deviceInfo: TestFixtures.deviceInfo
         )
@@ -116,7 +118,8 @@ final class HandoverLaunchTests: XCTestCase {
             id: "user-id",
             name: "Tester",
             serverURL: URL(string: "http://127.0.0.1:9")!,
-            serverName: nil
+            serverName: nil,
+            serverId: "server-id"
         )
         let player = PlayerController()
         let handover = HandoverService(router: PlaybackRouter(player: player))
@@ -140,6 +143,53 @@ final class HandoverLaunchTests: XCTestCase {
             }
         }
         XCTAssertTrue(found, "The browse must read the listen id from the advertisement's TXT")
+
+        handover.isForeground = false
+        observer.isForeground = false
+        player.clearQueue()
+        handover.endMonitoring()
+        observer.endMonitoring()
+        try await Task.sleep(for: .milliseconds(200))
+    }
+
+    /// Two devices signed into the same user and server id must discover each
+    /// other even when they connect over different addresses — e.g. a laptop
+    /// on `localhost` and a phone on `laptop.local`.
+    func testPeersWithDifferentServerAddressesMatchByServerId() async throws {
+        let localhostUser = SessionStore.StoredUser(
+            id: "user-id",
+            name: "Tester",
+            serverURL: URL(string: "http://localhost:8096")!,
+            serverName: nil,
+            serverId: "same-server-id"
+        )
+        let lanUser = SessionStore.StoredUser(
+            id: "user-id",
+            name: "Tester",
+            serverURL: URL(string: "http://laptop.local:8096")!,
+            serverName: nil,
+            serverId: "same-server-id"
+        )
+        let player = PlayerController()
+        let handover = HandoverService(router: PlaybackRouter(player: player))
+        handover.configure(player: player, downloads: DownloadStore(), preferences: PreferencesStore())
+        player.configure(client: TestFixtures.offlineClient())
+        handover.configure(client: TestFixtures.offlineClient(), user: localhostUser, deviceInfo: TestFixtures.deviceInfo)
+        player.play([TestFixtures.item(id: "a")])
+
+        let observerPlayer = PlayerController()
+        let observer = HandoverService(router: PlaybackRouter(player: observerPlayer))
+        observer.configure(player: observerPlayer, downloads: DownloadStore(), preferences: PreferencesStore())
+        var observerInfo = TestFixtures.deviceInfo
+        observerInfo.deviceId = "observer-device"
+        observer.configure(client: TestFixtures.offlineClient(), user: lanUser, deviceInfo: observerInfo)
+        observer.isForeground = true
+        observer.requestBrowsing()
+
+        let found = await awaitEventually(timeout: 10) {
+            observer.discoveredDevices.contains { $0.id == TestFixtures.deviceInfo.deviceId }
+        }
+        XCTAssertTrue(found, "Peers sharing a server id must discover each other regardless of host address")
 
         handover.isForeground = false
         observer.isForeground = false

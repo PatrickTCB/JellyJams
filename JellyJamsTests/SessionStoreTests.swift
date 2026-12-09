@@ -48,4 +48,29 @@ final class SessionStoreTests: XCTestCase {
         XCTAssertNotEqual(store.deviceInfo.deviceId, old)
         XCTAssertEqual(UserDefaults.standard.string(forKey: key), store.deviceInfo.deviceId)
     }
+
+    /// Sessions saved before ``StoredUser/serverId`` existed require a fresh
+    /// sign-in, clearing the old entry quietly rather than reporting damage.
+    func testRestoreClearsLegacySessionMissingServerId() {
+        let currentUserKey = "jellyjams.currentUser"
+        let savedUser = UserDefaults.standard.data(forKey: currentUserKey)
+        defer {
+            if let savedUser {
+                UserDefaults.standard.set(savedUser, forKey: currentUserKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: currentUserKey)
+            }
+        }
+
+        let legacyJSON = Data(#"{"id":"user-id","name":"Legacy User","serverURL":"https://example.com/jellyfin","serverName":"Home"}"#.utf8)
+        UserDefaults.standard.set(legacyJSON, forKey: currentUserKey)
+
+        let store = SessionStore()
+        store.restore()
+
+        XCTAssertFalse(store.isSignedIn)
+        XCTAssertNil(store.currentUser)
+        XCTAssertNil(store.errorMessage)
+        XCTAssertNil(UserDefaults.standard.data(forKey: currentUserKey))
+    }
 }

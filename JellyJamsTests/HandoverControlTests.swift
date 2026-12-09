@@ -55,7 +55,8 @@ final class HandoverControlTests: XCTestCase {
                 id: "user-id",
                 name: "Tester",
                 serverURL: URL(string: "http://127.0.0.1:9")!,
-                serverName: nil
+                serverName: nil,
+                serverId: "server-id"
             ),
             deviceInfo: TestFixtures.deviceInfo
         )

@@ -5,31 +5,25 @@ import XCTest
 @MainActor
 final class HandoverIdentityTests: XCTestCase {
     func testFingerprintIsStableForTheSameAccountAndServer() {
-        let url = URL(string: "http://nas.local:8096")!
-        let first = HandoverIdentity.fingerprint(userId: "user-1", serverURL: url)
-        let second = HandoverIdentity.fingerprint(userId: "user-1", serverURL: url)
+        let first = HandoverIdentity.fingerprint(userId: "user-1", serverId: "server-1")
+        let second = HandoverIdentity.fingerprint(userId: "user-1", serverId: "server-1")
         XCTAssertEqual(first, second)
         XCTAssertEqual(first.count, 32)
         XCTAssertTrue(first.allSatisfy { $0.isHexDigit })
     }
 
     func testFingerprintSeparatesUsersAndServers() {
-        let url = URL(string: "http://nas.local:8096")!
-        let otherURL = URL(string: "http://elsewhere.local:8096")!
-        let base = HandoverIdentity.fingerprint(userId: "user-1", serverURL: url)
-        XCTAssertNotEqual(base, HandoverIdentity.fingerprint(userId: "user-2", serverURL: url))
-        XCTAssertNotEqual(base, HandoverIdentity.fingerprint(userId: "user-1", serverURL: otherURL))
+        let base = HandoverIdentity.fingerprint(userId: "user-1", serverId: "server-1")
+        XCTAssertNotEqual(base, HandoverIdentity.fingerprint(userId: "user-2", serverId: "server-1"))
+        XCTAssertNotEqual(base, HandoverIdentity.fingerprint(userId: "user-1", serverId: "server-2"))
     }
 
-    /// The address variants a user might type normalize to one server, so
-    /// two devices signed into "the same server" meet even when they typed
-    /// it differently.
-    func testFingerprintMatchesAcrossNormalizedAddressVariants() throws {
-        let plain = try SessionStore.normalizeServerURL("nas.local:8096")
-        let slashed = try SessionStore.normalizeServerURL("http://nas.local:8096/")
-        XCTAssertEqual(
-            HandoverIdentity.fingerprint(userId: "user-1", serverURL: plain),
-            HandoverIdentity.fingerprint(userId: "user-1", serverURL: slashed)
+    /// A separator sits between user id and server id so boundary shifts
+    /// (`"ab"+"c"` vs `"a"+"bc"`) cannot collide.
+    func testFingerprintSeparatesUserAndServerBoundaries() {
+        XCTAssertNotEqual(
+            HandoverIdentity.fingerprint(userId: "ab", serverId: "c"),
+            HandoverIdentity.fingerprint(userId: "a", serverId: "bc")
         )
     }
 

@@ -210,7 +210,8 @@ final class QuickConnectSignInTests: XCTestCase {
                 id: "qc-user",
                 name: "QC User",
                 serverURL: URL(string: serverAddress)!,
-                serverName: "Test Server"
+                serverName: "Test Server",
+                serverId: "server-id"
             )
         )
         XCTAssertEqual(try Keychain.get(account: "qc-user"), "qc-token")
@@ -326,6 +327,7 @@ final class QuickConnectSignInTests: XCTestCase {
         XCTAssertTrue(store.isSignedIn)
         XCTAssertEqual(store.currentUser?.id, "pw-user")
         XCTAssertEqual(store.currentUser?.name, "Password User")
+        XCTAssertEqual(store.currentUser?.serverId, "server-id")
         XCTAssertEqual(try Keychain.get(account: "pw-user"), "pw-token")
         let auth = try XCTUnwrap(recorder.all.first { $0.path == "/jellyfin/Users/AuthenticateByName" })
         XCTAssertEqual(auth.method, "POST")

@@ -16,10 +16,11 @@ final class HandoverResumeTests: XCTestCase {
         id: "user-id",
         name: "Tester",
         serverURL: URL(string: "http://127.0.0.1:9")!,
-        serverName: nil
+        serverName: nil,
+        serverId: "server-id"
     )
     private var fingerprint: String {
-        HandoverIdentity.fingerprint(userId: user.id, serverURL: user.serverURL)
+        HandoverIdentity.fingerprint(userId: user.id, serverId: user.serverId)
     }
 
     override func setUp() {

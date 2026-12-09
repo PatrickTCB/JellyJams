@@ -250,7 +250,8 @@ final class PlayerControllerHandoverTests: XCTestCase {
             id: "user-id",
             name: "Tester",
             serverURL: URL(string: "http://127.0.0.1:\(port)")!,
-            serverName: nil
+            serverName: nil,
+            serverId: "server-id"
         )
 
         // Source: playing the track, advertising its session.
@@ -614,7 +615,8 @@ final class PlayerControllerHandoverTests: XCTestCase {
                 id: "user-id",
                 name: "Tester",
                 serverURL: URL(string: "http://127.0.0.1:9")!,
-                serverName: nil
+                serverName: nil,
+                serverId: "server-id"
             ),
             deviceInfo: TestFixtures.deviceInfo
         )
