@@ -44,6 +44,10 @@ struct LibraryRepository: Sendable {
     /// asks for.
     private static let instantMixLimit = 200
 
+    /// How many songs a server-side shuffle asks for — the same sample size
+    /// the Jellyfin web client's shuffle uses.
+    static let shuffleLimit = 300
+
     init(client: JellyfinService?) {
         self.client = client
     }
@@ -92,6 +96,14 @@ struct LibraryRepository: Sendable {
         case .playlists:
             return try await playlistPage(query, startIndex: startIndex, limit: limit)
         }
+    }
+
+    /// A random sample of `list`, picked server-side (`sortBy: .random`) so a
+    /// large library never has to be paged through to shuffle it.
+    func shuffleSample(for list: LibraryList, limit: Int = shuffleLimit) async throws -> [BaseItemDto] {
+        guard limit > 0 else { return [] }
+        let result = try await page(LibraryQuery(list: list, sortBy: .random), startIndex: 0, limit: limit)
+        return result.items ?? []
     }
 
     /// A page of playlists, split by name when the query asks for one half of
