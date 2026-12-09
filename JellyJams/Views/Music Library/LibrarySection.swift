@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Top-level navigation destinations, shared between the macOS/iPadOS sidebar
-/// and the iPhone tab bar.
+/// Top-level navigation destinations, shared between the macOS/iPadOS/tvOS
+/// sidebar and the iPhone tab bar.
 enum LibrarySection: String, CaseIterable, Identifiable, Hashable {
     /// The app's landing screen: pinned items, recent music and Mixtapes
     /// quick links. Not part of ``libraryGroup`` — it is the shell's own
@@ -49,7 +49,7 @@ enum LibrarySection: String, CaseIterable, Identifiable, Hashable {
         }
     }
 
-    /// Sections shown in the sidebar's main library group. Downloads and favourites gets
+    /// Sections shown in the sidebar's main library group. Downloads and favourites get
     /// their own top-level tabs rather than living here.
     static let libraryGroup: [LibrarySection] = [.albums, .artists, .songs, .playlists]
 

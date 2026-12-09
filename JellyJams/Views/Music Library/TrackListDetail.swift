@@ -29,9 +29,10 @@ struct TrackListDetail: View {
     /// The selected rows — playlist entries keyed by entry id
     /// (`playlistItemID`), which stays unique even when the same song is in
     /// the playlist twice; album rows by track id. Selection exists on every
-    /// collection now (click to select, double-click to play); only
-    /// playlists act on it — removal, reordering — since albums are
-    /// disc/track sorted and downloaded collections are offline copies.
+    /// collection (click to select, double-click to play) for multi-track
+    /// actions; only server-backed playlists also support removal and
+    /// reordering, since albums are disc/track sorted and downloaded
+    /// collections are offline copies.
     @State private var selection: Set<String> = []
     /// True while a drag's server replay is still settling, so a second
     /// drag can't race the first one's POSTs and interleave the sequences.
@@ -780,9 +781,9 @@ extension Array where Element == BaseItemDto {
     }
 
     /// Tracks ordered the way the server orders them for the same sort: the
-    /// field first, then `SortName` — the tiebreak every server-side sort's
-    /// raw value spells out. For track lists that are already on disk and
-    /// sorted where they are shown, like the Downloads songs list.
+    /// field first, then `SortName` as the final tiebreak. For track lists
+    /// that are already on disk and sorted where they are shown, like the
+    /// Downloads songs list.
     func sorted(by field: SortBy, order: SortOrder) -> [BaseItemDto] {
         let ascending = order == .ascending
         return sorted { lhs, rhs in
@@ -791,11 +792,12 @@ extension Array where Element == BaseItemDto {
     }
 
     /// One comparison for ``sorted(by:order:)``: the field's own order, with
-    /// `SortName` breaking ties the way every server-side sort's raw value
-    /// spells it. A field the track lacks counts as empty or oldest, so it
-    /// keeps its place whichever side it is on. `random` scrambles by id hash
-    /// instead: a stable shuffle that re-rolls each launch. Shared with the
-    /// Downloads grids, which run it over each derived group's stand-in item.
+    /// `SortName` as the final tiebreak (omitting the server's intermediate
+    /// `PremiereDate` tiebreak on `albumArtist` and `productionYear`). A field
+    /// the track lacks counts as empty or oldest, so it keeps its place
+    /// whichever side it is on. `random` scrambles by id hash instead: a
+    /// stable shuffle that re-rolls each launch. Shared with the Downloads
+    /// grids, which run it over each derived group's stand-in item.
     static func precedes(_ lhs: BaseItemDto, _ rhs: BaseItemDto, by field: SortBy) -> Bool {
         func tiebreak() -> Bool {
             (lhs.sortName ?? lhs.name ?? "") < (rhs.sortName ?? rhs.name ?? "")

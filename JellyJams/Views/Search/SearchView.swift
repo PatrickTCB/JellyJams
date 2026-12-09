@@ -84,8 +84,8 @@ struct SearchView: View {
                             // other sections, and a selection-bound List forces
                             // double-clicks to navigate on macOS — so the songs
                             // here keep whole-row taps rather than a selection
-                            // model that would break the genres/artists/albums
-                            // rows above them.
+                            // model that would break the artists/albums/genres
+                            // rows below them.
                             TrackRow(track: song, showArtwork: true, tapBehavior: .play) {
                                 playbackRouter.surface.play(results.songs, startAt: index)
                             }

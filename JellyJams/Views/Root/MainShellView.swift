@@ -169,7 +169,7 @@ struct MainShellView: View {
     }
     #endif
 
-    // MARK: - Sidebar-adaptable tabs (iPad regular width + macOS)
+    // MARK: - Sidebar-adaptable tabs (iPad regular width + macOS + tvOS)
 
     private var sidebarLayout: some View {
         TabView(selection: $selection) {
@@ -208,7 +208,7 @@ struct MainShellView: View {
 
     /// One sidebar tab: the section's root wrapped in its own navigation stack.
     /// On iOS the mini player rides the tab bar accessory applied to the whole
-    /// layout; on macOS the shell docks the bar below the tab view.
+    /// layout; on macOS and tvOS the shell docks the bar below the tab view.
     ///
     /// On tvOS the system bar is hidden once, statically — toggling it from
     /// scroll geometry deadlocks the focus-driven scroll engine — and the
@@ -258,7 +258,7 @@ struct MainShellView: View {
     }
 
     #if !os(tvOS)
-    /// The Downloads tab icon: a live progress ring while batches run, the
+    /// The Downloads tab icon: a dotted down-arrow while batches run, the
     /// usual down-arrow otherwise.
     private var downloadsLabel: some View {
         Label {

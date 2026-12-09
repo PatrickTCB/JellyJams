@@ -47,8 +47,9 @@ struct LyricsView: View {
                 .id(item?.id)
                 .overlay { overlay }
                 .navigationTitle("Lyrics")
-                // The song on screen needn't be the one playing, so the sheet
-                // names it — falling back the way the now playing screen does.
+                // On iOS and macOS, the song on screen needn't be the one
+                // playing, so the sheet names it — falling back the way the
+                // now playing screen does (tvOS has no navigationSubtitle).
                 #if !os(tvOS)
                 .navigationSubtitle(item?.displayName ?? "Not Playing")
                 #endif

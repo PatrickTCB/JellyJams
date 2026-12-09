@@ -1,25 +1,5 @@
 import SwiftUI
 
-/// The Downloads section: every song saved for offline playback. A segmented
-/// Albums / Artists / Playlists / Songs picker — the pattern Favourites uses —
-/// with albums and artists as the same artwork grids those sections show
-/// (square album covers, circular artist photos), songs and playlists as
-/// lists, and a ``DownloadStatusBar`` under the picker while downloads run.
-/// Albums and artists are views derived from the songs' own metadata,
-/// playlists are saved membership records, and browsing asks the server for
-/// nothing: the section is wrapped in ``downloadsBrowsing()``, cells and rows
-/// read the manifest, and artwork comes from saved files. The exceptions are
-/// the deliberate, signed-in actions the user invokes — the artist-artwork
-/// refresh, an album's "Download Missing Songs", an offline playlist's
-/// refresh. Removing a collection deletes the songs it stands for, whatever
-/// else required them; the collections left behind keep listing and report
-/// what they still have.
-///
-/// The Albums tab starts filtered to albums that are fully on disk — the filter
-/// menu in the toolbar shows the partial ones, and the choice is remembered in
-/// ``PreferencesStore/showsCompleteAlbumsOnly``. The Songs, Albums and Artists
-/// tabs each carry a sort menu: the fields their online lists offer, applied
-/// here to what is on disk, led by the section's own recency.
 /// How a Downloads list can be ordered: the manifest's own order — the order
 /// files arrived in, newest first — or any field the saved tracks or derived
 /// groups carry, sorted the way the server would sort it.
@@ -62,6 +42,26 @@ extension Array where Element == DownloadStore.DownloadGroup {
     }
 }
 
+/// The Downloads section: every song saved for offline playback. A segmented
+/// Albums / Artists / Playlists / Songs picker — the pattern Favourites uses —
+/// with albums and artists as the same artwork grids those sections show
+/// (square album covers, circular artist photos), songs and playlists as
+/// lists, and a ``DownloadStatusBar`` under the picker while downloads run.
+/// Albums and artists are views derived from the songs' own metadata,
+/// playlists are saved membership records, and browsing asks the server for
+/// nothing: the section is wrapped in ``downloadsBrowsing()``, cells and rows
+/// read the manifest, and artwork comes from saved files. The exceptions are
+/// the deliberate, signed-in actions the user invokes — the artist-artwork
+/// refresh, an album's "Download Missing Songs", an offline playlist's
+/// refresh. Removing a collection deletes the songs it stands for, whatever
+/// else required them; the collections left behind keep listing and report
+/// what they still have.
+///
+/// The Albums tab starts filtered to albums that are fully on disk — the filter
+/// menu in the toolbar shows the partial ones, and the choice is remembered in
+/// ``PreferencesStore/showsCompleteAlbumsOnly``. The Songs, Albums and Artists
+/// tabs each carry a sort menu: the fields their online lists offer, applied
+/// here to what is on disk, led by the section's own recency.
 struct DownloadsView: View {
     enum Tab: String, CaseIterable, Identifiable {
         case albums, artists, playlists, songs
@@ -482,7 +482,7 @@ struct DownloadedItemRow: View {
     }
 
     /// What the group holds offline: songs for an album or playlist (with the
-    /// server's total when it was known, so a partial album says "3 of 12"),
+    /// server's total when it was known, so a partial album says "3 songs of 12"),
     /// albums for an artist.
     private var subtitleText: String {
         if group.kind == .artist {

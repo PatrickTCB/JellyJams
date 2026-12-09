@@ -34,8 +34,8 @@ struct AccountMenu: View {
 
     /// `SettingsLink` is the only supported way to open the macOS settings
     /// window from a button, and it leaves the app menu's ⌘, item intact. iOS
-    /// has no settings scene, so the flag ``MainShellView`` watches is raised
-    /// instead.
+    /// and tvOS have no settings scene, so the flag ``MainShellView`` watches
+    /// is raised instead.
     @ViewBuilder private var settingsButton: some View {
         #if os(macOS)
         SettingsLink {

@@ -59,7 +59,8 @@ struct MixtapeComposer: View {
         .frame(minWidth: 380, minHeight: 480)
         #endif
         .overlay {
-            // One send at a time: the button that started it shows the wait.
+            // One send at a time: the Create button disables while this overlay
+            // shows the wait.
             if isCreating {
                 ProgressView("Creating…")
                     .padding()

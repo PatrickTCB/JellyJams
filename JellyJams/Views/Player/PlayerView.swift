@@ -5,8 +5,9 @@ import AVKit
 import UIKit
 #endif
 
-/// The full-screen "Now Playing" view: large artwork, scrubber, transport, and
-/// shuffle/repeat controls, plus access to the queue.
+/// The full-screen "Now Playing" view: large artwork, favourite/ban actions,
+/// scrubber, transport, secondary controls (AirPlay, handover, lyrics,
+/// shuffle, repeat, Infinite Queue, queue), and macOS volume control.
 struct PlayerView: View {
     @Environment(SessionStore.self) private var session
     @Environment(PlaybackRouter.self) private var playbackRouter
@@ -387,7 +388,7 @@ struct PlayerView: View {
             .buttonStyle(.plain)
             .sensoryFeedback(.selection, trigger: surface.repeatMode)
 
-            // The same preference in the backend settings sheet's toggle edits —
+            // The same preference the backend settings sheet's toggle edits —
             // Infinite Queue is one switch with two handles. Lit while on;
             // when the backend cannot be reached it simply does nothing rather
             // than refusing the tap. With no backend configured there is

@@ -11,8 +11,9 @@ struct NowPlayingBar: View {
     /// Where the bar is hosted, which decides how much chrome it draws for
     /// itself and how tightly it lays out.
     enum Presentation {
-        /// The default: draws its own separator, background and progress line.
-        /// The macOS shell stacks it below the tab view.
+        /// The default: draws its own progress line (plus separator and bar
+        /// background on macOS). The macOS and tvOS shells stack it below the
+        /// tab view.
         case docked
         /// Hosted by the iOS 26 tab bar accessory, which supplies the glass
         /// background behind it.
@@ -99,8 +100,8 @@ struct NowPlayingBar: View {
             .overlay(alignment: .bottom) {
                 if isDocked {
                     #if os(tvOS)
-                    // Inset past the background's rounded corners so the
-                    // line stays on the card.
+                    // Inset past the focus card's rounded corners so the
+                    // line stays within the bottom edge's straight run.
                     progressLine.padding(.horizontal, Self.cornerRadius)
                     #else
                     progressLine
@@ -137,9 +138,8 @@ struct NowPlayingBar: View {
         }
     }
 
-    /// The bar's corner radius on tvOS, shared by the background and the
-    /// progress line's inset so the line ends where the bottom edge's
-    /// straight run ends.
+    /// Horizontal inset matching the tvOS focus card's corner radius so the
+    /// progress line ends where the bottom edge's straight run ends.
     private static let cornerRadius: CGFloat = 16
 
     /// The play and skip controls. They stand down — disabled, not hidden,

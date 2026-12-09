@@ -166,8 +166,7 @@ private struct QueueRow: View {
     let item: BaseItemDto
     let isCurrent: Bool
     let isPlaying: Bool
-    /// Whether tapping the row plays it — false for a monitored queue,
-    /// which is read-only until remote control lands.
+    /// Whether tapping the row plays it.
     let isInteractive: Bool
     let onPlay: () -> Void
 

@@ -116,11 +116,11 @@ struct TrackRow: View {
 
     /// The row's tap behaviour. `.play` lists wrap the whole row in a plain
     /// button: tap or click anywhere to play. `.select` lists own the single
-    /// tap — playlist detail's selection — so the row is bare and playback
-    /// happens on a deliberate second gesture: a double-click on macOS, and
-    /// on iOS a tap while the list is NOT in edit mode (in edit mode the tap
-    /// toggles the row's checkmark, so the label must not compete with it
-    /// as a button).
+    /// tap — list selection on album/playlist details, Songs, Favourites, and
+    /// Downloads — so the row is bare and playback happens on a deliberate
+    /// second gesture: a double-click on macOS, and on iOS a tap while the
+    /// list is NOT in edit mode (in edit mode the tap toggles the row's
+    /// checkmark, so the label must not compete with it as a button).
     @ViewBuilder private var playTarget: some View {
         switch tapBehavior {
         case .play:
