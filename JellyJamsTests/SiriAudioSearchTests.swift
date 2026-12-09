@@ -197,6 +197,163 @@ final class SiriAudioSearchTests: XCTestCase {
         XCTAssertEqual(summarize(results), ["album:album-1"])
     }
 
+    func testTypedAlbumSearchKeepsTheTitleByArtistSplitAndOnlyAlbums() async throws {
+        installStub { request in
+            if request.values(for: "includeItemTypes").first == "MusicArtist" {
+                XCTAssertEqual(request.value(for: "searchTerm"), "Queen")
+                return itemsPayload([(id: "queen-id", type: "MusicArtist")])
+            }
+            if request.values(for: "includeItemTypes").first == "Audio" {
+                return itemsPayload([(id: "queen-song", type: "Audio")])
+            }
+            if request.values(for: "includeItemTypes").first == "MusicAlbum" {
+                if request.values(for: "albumArtistIds") == ["queen-id"] {
+                    XCTAssertEqual(request.value(for: "searchTerm"), "Greatest Hits")
+                    return itemsPayload([(id: "queen-greatest-hits", type: "MusicAlbum")])
+                }
+                return itemsPayload([(id: "elton-greatest-hits", type: "MusicAlbum")])
+            }
+            return emptyItemsPayload
+        }
+
+        let results = try await SiriAudioSearch.search(
+            kind: .album,
+            matching: "Greatest Hits by Queen",
+            client: TestFixtures.stubbedClient()
+        )
+
+        XCTAssertEqual(
+            summarize(results),
+            ["album:queen-greatest-hits"],
+            "A typed album request keeps the split, scopes to the artist, and drops the other kinds"
+        )
+    }
+
+    func testTypedAlbumSearchWithExplicitArtistScopesToThatArtistAndDoesNotFallBackToAnother() async throws {
+        installStub { request in
+            if request.values(for: "includeItemTypes").first == "MusicArtist" {
+                XCTAssertEqual(request.value(for: "searchTerm"), "Queen")
+                return itemsPayload([(id: "queen-id", type: "MusicArtist")])
+            }
+            if request.values(for: "includeItemTypes").first == "MusicAlbum" {
+                if request.values(for: "albumArtistIds") == ["queen-id"] {
+                    return emptyItemsPayload
+                }
+                // Another artist has an album with the exact same name; it must never be returned.
+                return itemsPayload([(id: "elton-greatest-hits", type: "MusicAlbum")])
+            }
+            return emptyItemsPayload
+        }
+
+        let results = try await SiriAudioSearch.search(
+            kind: .album,
+            matching: "Greatest Hits",
+            artist: "Queen",
+            client: TestFixtures.stubbedClient()
+        )
+
+        XCTAssertTrue(
+            results.isEmpty,
+            "An explicit artist miss must not fall back to another artist's album of the same name"
+        )
+    }
+
+    func testTypedAlbumSearchWithOnlyAnExplicitArtistReturnsThatArtistsAlbums() async throws {
+        installStub { request in
+            if request.values(for: "includeItemTypes").first == "MusicArtist" {
+                XCTAssertEqual(request.value(for: "searchTerm"), "Queen")
+                return itemsPayload([(id: "queen-id", type: "MusicArtist")])
+            }
+            if request.values(for: "includeItemTypes").first == "MusicAlbum" {
+                XCTAssertEqual(request.values(for: "albumArtistIds"), ["queen-id"])
+                XCTAssertNil(request.value(for: "searchTerm"))
+                return itemsPayload([(id: "night-at-the-opera", type: "MusicAlbum")])
+            }
+            return emptyItemsPayload
+        }
+
+        let results = try await SiriAudioSearch.search(
+            kind: .album,
+            matching: "",
+            artist: "Queen",
+            client: TestFixtures.stubbedClient()
+        )
+
+        XCTAssertEqual(summarize(results), ["album:night-at-the-opera"])
+    }
+
+    func testTypedSongSearchWithOnlyAnExplicitArtistReturnsThatArtistsSongs() async throws {
+        installStub { request in
+            if request.values(for: "includeItemTypes").first == "MusicArtist" {
+                XCTAssertEqual(request.value(for: "searchTerm"), "Architects")
+                return itemsPayload([(id: "architects-id", type: "MusicArtist")])
+            }
+            if request.values(for: "includeItemTypes").first == "Audio" {
+                XCTAssertEqual(request.values(for: "artistIds"), ["architects-id"])
+                XCTAssertNil(request.value(for: "searchTerm"))
+                return itemsPayload([(id: "whiplash-song", type: "Audio")])
+            }
+            return emptyItemsPayload
+        }
+
+        let results = try await SiriAudioSearch.search(
+            kind: .song,
+            matching: "",
+            artist: "Architects",
+            client: TestFixtures.stubbedClient()
+        )
+
+        XCTAssertEqual(summarize(results), ["song:whiplash-song"])
+    }
+
+    func testExplicitArtistContainingByIsNotCorruptedByStringSplitting() async throws {
+        installStub { request in
+            if request.values(for: "includeItemTypes").first == "MusicArtist" {
+                XCTAssertEqual(request.value(for: "searchTerm"), "Death by Stereo")
+                return itemsPayload([(id: "dbs-id", type: "MusicArtist")])
+            }
+            if request.values(for: "includeItemTypes").first == "MusicAlbum" {
+                XCTAssertEqual(request.values(for: "albumArtistIds"), ["dbs-id"])
+                XCTAssertEqual(request.value(for: "searchTerm"), "Into the Valley of Death")
+                return itemsPayload([(id: "dbs-album", type: "MusicAlbum")])
+            }
+            return emptyItemsPayload
+        }
+
+        let results = try await SiriAudioSearch.search(
+            kind: .album,
+            matching: "Into the Valley of Death",
+            artist: "Death by Stereo",
+            client: TestFixtures.stubbedClient()
+        )
+
+        XCTAssertEqual(summarize(results), ["album:dbs-album"])
+    }
+
+    func testUnqualifiedSearchWithExplicitArtistDoesNotFallBackToAnotherArtist() async throws {
+        installStub { request in
+            if request.values(for: "includeItemTypes").first == "MusicArtist" {
+                return itemsPayload([(id: "queen-id", type: "MusicArtist")])
+            }
+            if request.values(for: "includeItemTypes").first == "MusicAlbum",
+               request.values(for: "albumArtistIds").isEmpty {
+                return itemsPayload([(id: "elton-greatest-hits", type: "MusicAlbum")])
+            }
+            return emptyItemsPayload
+        }
+
+        let results = try await SiriAudioSearch.search(
+            matching: "Greatest Hits",
+            artist: "Queen",
+            client: TestFixtures.stubbedClient()
+        )
+
+        XCTAssertTrue(
+            results.isEmpty,
+            "When both title and artist were supplied explicitly and nothing matched, do not return another artist's item or just the artist"
+        )
+    }
+
     func testTypedArtistSearchQueriesArtistsDirectly() async throws {
         installStub { request in
             guard request.values(for: "includeItemTypes").first == "MusicArtist",
