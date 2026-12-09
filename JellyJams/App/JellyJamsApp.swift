@@ -91,7 +91,9 @@ struct JellyJamsApp: App {
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     services.handover.isForeground = phase == .active
                 }
+                #if os(macOS)
                 .frame(minWidth: 400, minHeight: 300)
+                #endif
         }
         #if !os(tvOS)
         .commands {
