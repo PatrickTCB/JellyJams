@@ -128,4 +128,17 @@ final class PlayerControllerTests: XCTestCase {
         XCTAssertTrue(player.isCurrentItemFavourite)
         XCTAssertTrue(favourites.isFavourite(track))
     }
+
+    func testResumeAndTogglePlayPauseDoNothingWhenTheQueueIsEmpty() {
+        let player = PlayerController()
+        player.configure(client: TestFixtures.offlineClient())
+
+        player.resume()
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertTrue(player.queue.isEmpty)
+
+        player.togglePlayPause()
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertTrue(player.queue.isEmpty)
+    }
 }

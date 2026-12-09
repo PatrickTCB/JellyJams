@@ -73,10 +73,23 @@ final class HandoverControlTests: XCTestCase {
         XCTAssertTrue(player.isPlaying)
         await handover.apply(HandoverControl(action: .togglePlayPause))
         XCTAssertFalse(player.isPlaying)
+        await handover.apply(HandoverControl(action: .play))
+        XCTAssertTrue(player.isPlaying)
         await handover.apply(HandoverControl(action: .next))
         XCTAssertEqual(player.currentIndex, 1)
         await handover.apply(HandoverControl(action: .previous))
         XCTAssertEqual(player.currentIndex, 0)
+    }
+
+    func testPlayCommandDoesNothingWhenTheQueueIsEmpty() async {
+        let player = PlayerController()
+        player.configure(client: TestFixtures.offlineClient())
+        let handover = makeHandover(player: player, client: TestFixtures.offlineClient())
+
+        await handover.apply(HandoverControl(action: .play))
+
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertTrue(player.queue.isEmpty)
     }
 
     func testRemoveNamesEntriesBySourceId() async throws {
