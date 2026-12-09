@@ -1,5 +1,6 @@
 import SwiftUI
 #if os(macOS)
+import AppKit
 import Sparkle
 
 // This view model class publishes when new updates can be checked by the user
@@ -48,6 +49,7 @@ struct JellyJamsApp: App {
     // the environment; the app itself only holds on to their owner.
     private let services: AppServices
     #if os(macOS)
+    private static let helpURL = URL(string: "https://jellyjams.coffey.app/help")!
     private let updaterController: SPUStandardUpdaterController
     #endif
     /// Handover browses for other devices' sessions only while a scene is
@@ -97,6 +99,12 @@ struct JellyJamsApp: App {
             #if os(macOS)
             CommandGroup(after: .appInfo) {
                 CheckForUpdatesView(updater: updaterController.updater)
+            }
+            CommandGroup(replacing: .help) {
+                Button("Jelly Jams Help") {
+                    NSWorkspace.shared.open(Self.helpURL)
+                }
+                .keyboardShortcut("?", modifiers: .command)
             }
             #endif
             CommandGroup(replacing: .newItem) { }
