@@ -15,7 +15,6 @@ struct RootContainerView: View {
     #endif
     @Environment(PlaylistStore.self) private var playlistStore
     @Environment(BanStore.self) private var bans
-    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         Group {
@@ -26,13 +25,6 @@ struct RootContainerView: View {
             } else {
                 ServerLoginView()
             }
-        }
-        .onChange(of: scenePhase) { _, phase in
-            #if os(iOS) || os(tvOS)
-            if phase == .background || phase == .inactive {
-                player.savePlaybackState()
-            }
-            #endif
         }
         .alert(
             "Account Error",
