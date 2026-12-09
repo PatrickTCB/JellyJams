@@ -399,7 +399,7 @@ final class HandoverService {
         self.client = client
         self.userId = user?.id
         self.instanceId = deviceInfo.deviceId
-        self.fingerprint = user.map { HandoverIdentity.fingerprint(userId: $0.id, serverURL: $0.serverURL) }
+        self.fingerprint = user.map { HandoverIdentity.fingerprint(userId: $0.id, serverId: $0.serverId) }
         self.authenticator = client.map { client in
             HandoverAuthenticator { token in try await client.userId(forToken: token) }
         }

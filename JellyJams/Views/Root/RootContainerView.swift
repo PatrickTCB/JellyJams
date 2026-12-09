@@ -193,7 +193,7 @@ struct RootContainerView: View {
     private var handoverPayload: PlaybackHandoff.HandoverPayload? {
         guard let user = session.currentUser else { return nil }
         return PlaybackHandoff.HandoverPayload(
-            fingerprint: HandoverIdentity.fingerprint(userId: user.id, serverURL: user.serverURL),
+            fingerprint: HandoverIdentity.fingerprint(userId: user.id, serverId: user.serverId),
             instance: session.deviceInfo.deviceId
         )
     }

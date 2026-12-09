@@ -9,10 +9,12 @@ import UIKit
 /// device it is, and what it is called.
 ///
 /// The fingerprint scopes discovery, not security: it is the MD5 of the
-/// signed-in user id plus the normalized server address, so two devices meet
-/// only when they are signed into the same user on the same server — across
-/// Apple IDs, but never across Jellyfin users or servers. Authentication is
-/// a separate check (the presented access token, verified by the server).
+/// signed-in user id plus the Jellyfin server id (`Id` from
+/// `/System/Info/Public`), so two devices meet whenever they are signed into
+/// the same user on the same server — across Apple IDs and regardless of the
+/// address each device used to reach it (`localhost`, LAN IP, `.local`, etc.),
+/// but never across Jellyfin users or servers. Authentication is a separate
+/// check (the presented access token, verified by the server).
 enum HandoverIdentity {
     /// The Bonjour service type every client advertises and browses.
     static let serviceType = "_jellyjams._tcp"
@@ -28,11 +30,12 @@ enum HandoverIdentity {
     static let protocolVersion = 3
 
     /// The account+server scope two devices must share to see each other.
-    /// The server URL arrives normalized (``SessionStore/normalizeServerURL``
-    /// already produced it), so scheme, port and trailing-slash variants of
-    /// one address fingerprint identically.
-    static func fingerprint(userId: String, serverURL: URL) -> String {
-        let digest = Insecure.MD5.hash(data: Data((userId + serverURL.absoluteString).utf8))
+    /// Keyed by the server's own id rather than the address each client
+    /// typed, so devices reaching the same Jellyfin instance over different
+    /// hosts (e.g. `localhost` vs a LAN IP or `.local` hostname) fingerprint
+    /// identically.
+    static func fingerprint(userId: String, serverId: String) -> String {
+        let digest = Insecure.MD5.hash(data: Data("\(userId):\(serverId)".utf8))
         return digest.map { String(format: "%02x", $0) }.joined()
     }
 
