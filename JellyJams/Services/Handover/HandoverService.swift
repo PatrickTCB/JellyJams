@@ -867,7 +867,7 @@ final class HandoverService {
         guard let player else { return }
         switch command.action {
         case .togglePlayPause: player.togglePlayPause()
-        case .play: player.playOrResume()
+        case .play: player.resume()
         case .pause: player.pause()
         case .next: player.next()
         case .previous: player.previous()

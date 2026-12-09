@@ -306,7 +306,7 @@ final class PlayerController {
         prepareAudioSession()
         setupAudioSessionObservers()
         NowPlayingCenter.shared.configure(RemoteCommandHandlers(
-            play: { [weak self] in self?.playOrResume() },
+            play: { [weak self] in self?.resume() },
             pause: { [weak self] in self?.pause() },
             toggle: { [weak self] in self?.togglePlayPause() },
             next: { [weak self] in self?.next() },
@@ -762,38 +762,10 @@ final class PlayerController {
         updateNowPlaying()
     }
 
-    /// Play/resume for the system transport ("Hey Siri, play", the Control
-    /// Centre play button): resumes when a track is loaded, and when the
-    /// queue is empty starts the user's default playback — their configured
-    /// item, or a favourites shuffle (all songs when nothing is favourited)
-    /// when unset — so a play command with nothing queued does something
-    /// useful instead of nothing.
-    func playOrResume() {
-        guard currentItem == nil else {
-            resume()
-            return
-        }
-        guard let client else { return }
-        let setting = preferences?.defaultPlayback
-        Task {
-            do {
-                let resolved = try await DefaultPlaybackResolver.resolve(setting: setting, client: client)
-                guard !resolved.tracks.isEmpty else { return }
-                if let mode = resolved.repeatMode { repeatMode = mode }
-                play(resolved.tracks, shuffled: resolved.shuffled)
-            } catch {
-                playbackLogger.error("Could not start default playback from the play command: \(error.localizedDescription, privacy: .public)")
-            }
-        }
-    }
-
-    /// The queue for a "play something" request with nothing specific named:
-    /// favourite songs in a random order, falling back to a random sample of
-    /// all songs when nothing is favourited. The order comes from the server
-    /// (`sortBy: .random`), so it is played as delivered.
-    ///
-    /// Shared with the Siri play intent, which uses it when asked to "play
-    /// Jelly Jams" with no content named.
+    /// The queue for a Siri "play something" request with nothing specific
+    /// named: favourite songs in a random order, falling back to a random
+    /// sample of all songs when nothing is favourited. The order comes from
+    /// the server (`sortBy: .random`), so it is played as delivered.
     nonisolated static func fallbackQueue(client: JellyfinService) async throws -> [BaseItemDto] {
         let favourites = try await client.getItems(
             includeItemTypes: [.audio],
