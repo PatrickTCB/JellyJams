@@ -55,4 +55,22 @@ final class ItemLinkTests: XCTestCase {
             XCTAssertNil(ItemLink(url: URL(string: address)!), address)
         }
     }
+
+    // MARK: - Building
+
+    func testBuiltURLShape() throws {
+        let open = try XCTUnwrap(ItemLink(serverId: "server-id", itemId: "item-id").url)
+        XCTAssertEqual(open.absoluteString, "jellyjams://server-id/item-id")
+
+        let play = try XCTUnwrap(ItemLink(serverId: "server-id", itemId: "item-id", startPlayback: true).url)
+        XCTAssertEqual(play.absoluteString, "jellyjams://server-id/item-id?startplayback=true")
+    }
+
+    func testBuiltURLsRoundTripThroughTheParser() throws {
+        for startPlayback in [false, true] {
+            let link = ItemLink(serverId: "server-id", itemId: "item-id", startPlayback: startPlayback)
+            let parsed = try XCTUnwrap(ItemLink(url: XCTUnwrap(link.url)))
+            XCTAssertEqual(parsed, link)
+        }
+    }
 }
