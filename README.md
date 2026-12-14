@@ -67,7 +67,7 @@ Connect to the optional companion service via Quick Connect (without ever sharin
 
 ### Context menus everywhere
 
-Right-click on macOS, long-press on iOS, iPadOS, and tvOS — play, shuffle, play next, add to queue, Instant Mix, add to playlist, pin to Home, view lyrics, download (iOS/macOS), ban (when connected to the backend), and more!
+Right-click on macOS, long-press on iOS, iPadOS, and tvOS — play, shuffle, play next, add to queue, Instant Mix, add to playlist, pin to Home, view lyrics, share (iOS/macOS), download (iOS/macOS), ban (when connected to the backend), and more!
 
 ### Swipe actions on iOS
 
@@ -76,6 +76,8 @@ You can swipe songs in basically any list where you see them on iOS to quickly f
 ### `jellyjams://` links
 
 Open or play a library item from a link: `jellyjams://<serverId>/<itemId>`. Add `?startplayback=true` to play the item instead of opening it (songs play alone, albums and playlists play from the top, artists shuffle). Without the flag, the link navigates to the item — songs open their album. The server id must match the server you're signed in to, and items your account can't see (like another user's private playlist) report "Item not found, or you don't have access to it." Works on macOS, iOS, iPadOS, and tvOS.
+
+Any item's context menu offers **Share…** (iOS/macOS): pick the Jellyfin web link, which opens in any browser signed in to the server, or the `jellyjams://` link — with an optional Start Playback toggle that adds the play flag — and send it through the system share sheet.
 
 ### Lock screen, Control Center, AirPlay, and media-key control via `MPRemoteCommandCenter`
 
