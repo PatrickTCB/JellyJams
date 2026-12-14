@@ -19,6 +19,28 @@ struct ItemLink: Equatable, Sendable {
     let itemId: String
     let startPlayback: Bool
 
+    /// Builds a link to share. The ids come from the signed-in server, so
+    /// they are the same non-empty identifiers ``init(url:)`` accepts.
+    init(serverId: String, itemId: String, startPlayback: Bool = false) {
+        self.serverId = serverId
+        self.itemId = itemId
+        self.startPlayback = startPlayback
+    }
+
+    /// The link in URL form — the inverse of ``init(url:)``: parsing this
+    /// reproduces the same link. Nil only for ids a URL cannot carry (an
+    /// empty server id leaves no host).
+    var url: URL? {
+        var components = URLComponents()
+        components.scheme = Self.scheme
+        components.host = serverId
+        components.path = "/\(itemId)"
+        if startPlayback {
+            components.queryItems = [URLQueryItem(name: "startplayback", value: "true")]
+        }
+        return components.url
+    }
+
     init?(url: URL) {
         guard url.scheme?.lowercased() == Self.scheme,
               let serverId = url.host(percentEncoded: false), !serverId.isEmpty

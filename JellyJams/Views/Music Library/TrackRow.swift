@@ -55,6 +55,9 @@ struct TrackRow: View {
     @State private var isPresentingNewPlaylist = false
     @State private var newPlaylistName = ""
     @State private var isPresentingLyrics = false
+    #if !os(tvOS)
+    @State private var isPresentingShare = false
+    #endif
     
     /// Downloaded artwork comes from disk and is never re-requested; see
     /// ``ArtworkImage`` and ``DownloadStore/localArtworkURL(for:)``.
@@ -91,6 +94,9 @@ struct TrackRow: View {
                 Text(newPlaylistMessage)
             }
             .sheet(isPresented: $isPresentingLyrics) { LyricsView(track: track) }
+            #if !os(tvOS)
+            .sheet(isPresented: $isPresentingShare) { ItemShareDialog(item: track) }
+            #endif
             #if os(iOS)
             .swipeActions(edge: .leading) {
                 Button {
@@ -323,6 +329,15 @@ struct TrackRow: View {
         }
         .disabled(contextTracks.contains { favourites.isBusy($0) })
         #if !os(tvOS)
+        // One song has a link to share; a multi-row selection doesn't —
+        // the rule Instant Mix follows. No share sheet on tvOS either.
+        if contextTracks.count == 1 {
+            Divider()
+            Button { presentShareDialog() } label: {
+                Label("Share…", systemImage: "square.and.arrow.up")
+            }
+            .disabled(track.id == nil || session.currentUser == nil)
+        }
         Divider()
         Button {
             if allDownloaded {
@@ -363,6 +378,17 @@ struct TrackRow: View {
             isPresentingLyrics = true
         }
     }
+
+    #if !os(tvOS)
+    /// Raised from the context menu, so the dialog waits for the menu to
+    /// leave the screen first, for the new playlist prompt's reason below.
+    private func presentShareDialog() {
+        Task {
+            await Self.waitForPresentationDismissal()
+            isPresentingShare = true
+        }
+    }
+    #endif
 
     // MARK: - Playlist Actions
 

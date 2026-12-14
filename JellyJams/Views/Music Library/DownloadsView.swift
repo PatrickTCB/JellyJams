@@ -572,6 +572,10 @@ private struct DownloadedGroupContextMenu: ViewModifier {
     @Environment(DownloadStore.self) private var downloads
     @Environment(PlaybackRouter.self) private var playbackRouter
 
+    #if !os(tvOS)
+    @State private var isPresentingShare = false
+    #endif
+
     func body(content: Content) -> some View {
         content.contextMenu {
             Button { playbackRouter.surface.play(tracks) } label: { Label("Play", systemImage: "play.fill") }
@@ -589,13 +593,41 @@ private struct DownloadedGroupContextMenu: ViewModifier {
                 .disabled(downloads.isBusy(group.item))
             }
 
+            #if !os(tvOS)
+            // The link is built from the saved account, not the server, so
+            // sharing works offline like the playback actions above. No
+            // system share sheet on tvOS.
+            Divider()
+            Button { presentShareDialog() } label: {
+                Label("Share…", systemImage: "square.and.arrow.up")
+            }
+            .disabled(group.item.id == nil || session.currentUser == nil)
+            #endif
+
             Divider()
             Button(role: .destructive) { downloads.remove(group.item) } label: {
                 Label("Remove Download", systemImage: "trash")
             }
             .disabled(downloads.isBusy(group.item))
         }
+        #if !os(tvOS)
+        .sheet(isPresented: $isPresentingShare) {
+            ItemShareDialog(item: group.item)
+        }
+        #endif
     }
+
+    #if !os(tvOS)
+    /// Presentations raised in the same run loop turn as a dismissing context
+    /// menu are swallowed, so the dialog waits for the menu to leave the
+    /// screen first — the rule the library menus follow.
+    private func presentShareDialog() {
+        Task {
+            try? await Task.sleep(for: .milliseconds(300))
+            isPresentingShare = true
+        }
+    }
+    #endif
 
     /// Resolved when an action is chosen, not on every render: a long list
     /// costs nothing until a menu is used.

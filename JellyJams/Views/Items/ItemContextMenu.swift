@@ -20,6 +20,9 @@ struct ItemContextMenu: ViewModifier {
 
     @State private var isPresentingNewPlaylist = false
     @State private var isConfirmingDeletePlaylist = false
+    #if !os(tvOS)
+    @State private var isPresentingShare = false
+    #endif
     @State private var newPlaylistName = ""
 
     private enum CollectionAction {
@@ -60,6 +63,11 @@ struct ItemContextMenu: ViewModifier {
             } message: {
                 Text("“\(item.displayName)” will be deleted from the server, along with any downloaded copy. This can’t be undone.")
             }
+            #if !os(tvOS)
+            .sheet(isPresented: $isPresentingShare) {
+                ItemShareDialog(item: item)
+            }
+            #endif
     }
 
     // MARK: - Menu
@@ -137,6 +145,13 @@ struct ItemContextMenu: ViewModifier {
         }
 
         #if !os(tvOS)
+        // No system share sheet on tvOS, so no Share there.
+        Divider()
+        Button { presentShareDialog() } label: {
+            Label("Share…", systemImage: "square.and.arrow.up")
+        }
+        .disabled(item.id == nil || session.currentUser == nil)
+
         // No download actions on tvOS: the system can purge anything
         // downloaded without warning, so the feature is hidden there.
         Divider()
@@ -187,6 +202,17 @@ struct ItemContextMenu: ViewModifier {
             isPresentingNewPlaylist = true
         }
     }
+
+    #if !os(tvOS)
+    /// Raised from the context menu, so the dialog waits for the menu to
+    /// leave the screen first, for the new playlist prompt's reason.
+    private func presentShareDialog() {
+        Task {
+            await Self.waitForPresentationDismissal()
+            isPresentingShare = true
+        }
+    }
+    #endif
 
     private static func waitForPresentationDismissal() async {
         try? await Task.sleep(for: .milliseconds(300))
