@@ -654,6 +654,19 @@ final class JellyfinServiceTests: XCTestCase {
         } catch {}
     }
 
+    /// An item this user may not see — another user's private playlist — is
+    /// answered with 403 by some servers, and must read the same as a missing
+    /// item rather than a failure to report.
+    func testItemLookupIsNilWhenTheServerForbidsTheItem() async throws {
+        URLProtocolStub.handler = { request in
+            (try emptyResponse(for: request, statusCode: 403), Data())
+        }
+
+        let item = try await makeClient().item(byId: "private-id")
+
+        XCTAssertNil(item)
+    }
+
     // MARK: - Playlist reordering
 
     func testMoveItemInPlaylistPostsASingleMoveRequest() async throws {

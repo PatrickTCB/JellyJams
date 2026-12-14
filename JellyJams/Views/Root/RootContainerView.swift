@@ -15,6 +15,7 @@ struct RootContainerView: View {
     #endif
     @Environment(PlaylistStore.self) private var playlistStore
     @Environment(BanStore.self) private var bans
+    @Environment(LinkRouter.self) private var linkRouter
 
     var body: some View {
         Group {
@@ -26,6 +27,13 @@ struct RootContainerView: View {
                 ServerLoginView()
             }
         }
+        // `jellyjams://` links arrive here on every platform — URL schemes,
+        // unlike Handoff activities, are delivered by SwiftUI on macOS too.
+        // The router checks the session itself, so a link landing on the
+        // login screen reports that rather than being dropped.
+        .onOpenURL { url in
+            linkRouter.handle(url)
+        }
         .alert(
             "Account Error",
             isPresented: Binding(
@@ -36,6 +44,20 @@ struct RootContainerView: View {
             Button("OK", role: .cancel) { session.dismissError() }
         } message: {
             Text(session.errorMessage ?? "")
+        }
+        // A link that can't be opened — signed out, the wrong server, an
+        // item this user can't see — is raised by the router and hosted
+        // here, like the rest, so it outlives whatever screen is showing.
+        .alert(
+            "Couldn’t Open Link",
+            isPresented: Binding(
+                get: { linkRouter.errorMessage != nil },
+                set: { if !$0 { linkRouter.dismissError() } }
+            )
+        ) {
+            Button("OK", role: .cancel) { linkRouter.dismissError() }
+        } message: {
+            Text(linkRouter.errorMessage ?? "")
         }
         .alert(
             "Playback Problem",
