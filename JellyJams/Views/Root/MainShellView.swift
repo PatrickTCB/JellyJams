@@ -17,6 +17,7 @@ struct MainShellView: View {
     @Environment(SessionStore.self) private var session
     @Environment(PlaybackRouter.self) private var playbackRouter
     @Environment(PlayerPresentation.self) private var playerPresentation
+    @Environment(LinkRouter.self) private var linkRouter
     #if !os(tvOS)
     @Environment(DownloadStore.self) private var downloads
     #endif
@@ -62,6 +63,18 @@ struct MainShellView: View {
             // that no longer exists.
             .onChange(of: preferences.isBackendConfigured) { _, active in
                 if !active, selection == .mixtapes { selection = .albums }
+            }
+            // A link navigation lands on the tab hosting the item's section:
+            // the section's own tab in the sidebar, the Library hub on iPhone
+            // (whose stack then pushes the section beneath the item). The
+            // stack itself takes the item from the router once it is showing.
+            .onChange(of: linkRouter.pendingNavigation, initial: true) { _, pending in
+                guard let pending else { return }
+                #if os(iOS)
+                selection = horizontalSizeClass == .compact ? .albums : pending.section
+                #else
+                selection = pending.section
+                #endif
             }
             #if os(tvOS)
             // A playback session starting from nothing opens the player —
@@ -138,7 +151,7 @@ struct MainShellView: View {
             }
 
             Tab("Library", systemImage: "square.stack", value: LibrarySection.albums) {
-                LibraryNavigationStack {
+                LibraryNavigationStack(hostedSections: librarySections) {
                     LibraryHubView()
                         .toolbar { ToolbarItem(placement: .primaryAction) { AccountMenu() } }
                 }
@@ -215,7 +228,7 @@ struct MainShellView: View {
     /// section's scrolling bar (``TVScrollingBarSlot``) carries its contents
     /// instead. The shell's own actions ride the environment channel into it.
     @ViewBuilder private func sectionTab(_ section: LibrarySection) -> some View {
-        let content = LibraryNavigationStack {
+        let content = LibraryNavigationStack(hostedSections: [section]) {
             SectionRootView(section: section)
                 .toolbar {
                     // Text to Tunes is a Home-screen feature, so its button is

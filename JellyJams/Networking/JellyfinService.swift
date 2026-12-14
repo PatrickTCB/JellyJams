@@ -14,6 +14,11 @@ final class JellyfinService: Sendable {
     let deviceInfo: DeviceInfo
     let credentials: ServerCredentials?
     private let apiClient: JellyfinAPI.JellyfinClient
+    /// The injected loading configuration, kept so ``authenticated(with:)``
+    /// hands back a client on the same loading system: a test's stubbed
+    /// configuration must survive sign-in, not just dress the probe. Nil in
+    /// production, where every client builds the default setup.
+    nonisolated(unsafe) private let sessionConfiguration: URLSessionConfiguration?
 
     private static let defaultFields: [JellyfinAPI.ItemFields] = [
         .genres,
@@ -41,6 +46,7 @@ final class JellyfinService: Sendable {
         self.baseURL = baseURL
         self.deviceInfo = deviceInfo
         self.credentials = credentials
+        self.sessionConfiguration = sessionConfiguration
 
         let networkConfiguration: URLSessionConfiguration
         if let sessionConfiguration {
@@ -78,7 +84,7 @@ final class JellyfinService: Sendable {
     }
 
     func authenticated(with credentials: ServerCredentials) -> JellyfinService {
-        JellyfinService(baseURL: baseURL, deviceInfo: deviceInfo, credentials: credentials)
+        JellyfinService(baseURL: baseURL, deviceInfo: deviceInfo, credentials: credentials, sessionConfiguration: sessionConfiguration)
     }
 
     var userId: String? { credentials?.userId }
@@ -186,14 +192,17 @@ final class JellyfinService: Sendable {
         try await apiClient.send(Paths.reportSessionEnded)
     }
 
-    /// The item with `id`, or `nil` when the server no longer has it — which
-    /// it answers with a 404, the way ``lyrics(for:)`` reports no lyrics. Any
-    /// other failure throws.
+    /// The item with `id`, or `nil` when the server won't show it to this
+    /// user — deleted or mistyped (404), or owned by someone else, which some
+    /// servers answer with 403 rather than the 404 a hidden item usually
+    /// gets. Any other failure throws.
     func item(byId id: String) async throws -> BaseItemDto? {
         let userId = try requireUserId()
         do {
             return try await apiClient.send(Paths.getItem(itemID: id, userID: userId)).value
         } catch APIError.unacceptableStatusCode(404) {
+            return nil
+        } catch APIError.unacceptableStatusCode(403) {
             return nil
         }
     }

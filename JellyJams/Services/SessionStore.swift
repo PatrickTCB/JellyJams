@@ -115,7 +115,7 @@ final class SessionStore {
                 return
             }
             let credentials = ServerCredentials(userId: user.id, token: token)
-            client = JellyfinService(baseURL: user.serverURL, deviceInfo: deviceInfo, credentials: credentials)
+            client = JellyfinService(baseURL: user.serverURL, deviceInfo: deviceInfo, credentials: credentials, sessionConfiguration: sessionConfiguration)
             currentUser = user
         } catch {
             errorMessage = error.userFacingMessage

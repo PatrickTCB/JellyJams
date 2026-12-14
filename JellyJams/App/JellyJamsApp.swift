@@ -89,6 +89,7 @@ struct JellyJamsApp: App {
                 .environment(services.networkStatus)
                 .environment(services.playbackRouter)
                 .environment(services.handover)
+                .environment(services.linkRouter)
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     services.handover.isForeground = phase == .active
                 }

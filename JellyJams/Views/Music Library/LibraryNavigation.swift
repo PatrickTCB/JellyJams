@@ -35,9 +35,19 @@ final class LibraryNavigator {
 /// on the stack never reaches the pushed screens — the album, playlist, artist
 /// and genre pages whose ``SimilarItemsSection``, ``GenreChips`` and row menus
 /// push through it.
+///
+/// `hostedSections` names the library sections whose ``LinkRouter``
+/// navigations this stack answers — the shell switches to the tab hosting the
+/// section, and the stack declaring it pushes the item. A stack hosting more
+/// than one section is the iPhone Library hub, whose root is not itself a
+/// section screen, so the section is pushed beneath the item to keep the back
+/// stack natural. The default of no sections leaves a stack out of link
+/// routing entirely.
 struct LibraryNavigationStack<Root: View>: View {
+    var hostedSections: [LibrarySection] = []
     @ViewBuilder var root: () -> Root
     @State private var navigator = LibraryNavigator()
+    @Environment(LinkRouter.self) private var linkRouter
 
     var body: some View {
         NavigationStack(path: $navigator.path) {
@@ -45,5 +55,15 @@ struct LibraryNavigationStack<Root: View>: View {
                 .libraryNavigationDestinations(navigator: navigator)
         }
         .environment(navigator)
+        // `initial` covers a tab first built after the shell already
+        // switched to it: the pending item is waiting when the stack appears.
+        .onChange(of: linkRouter.pendingNavigation, initial: true) { _, pending in
+            guard let pending, hostedSections.contains(pending.section) else { return }
+            if hostedSections.count > 1 {
+                navigator.path.append(pending.section)
+            }
+            navigator.open(pending.item)
+            linkRouter.completePendingNavigation()
+        }
     }
 }

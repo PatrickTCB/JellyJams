@@ -32,6 +32,7 @@ final class AppServices {
     let networkStatus = NetworkStatus()
     let playbackRouter: PlaybackRouter
     let handover: HandoverService
+    let linkRouter: LinkRouter
 
     /// The signed-in state the graph was last wired for, so wiring re-runs on
     /// every transition but never twice for the same state.
@@ -44,6 +45,9 @@ final class AppServices {
         playbackRouter = PlaybackRouter(player: player)
         handover = HandoverService(router: playbackRouter)
         handover.configure(player: player, downloads: downloads, preferences: preferences)
+        // Links read the session as it stands when one arrives, so the router
+        // holds the store itself rather than a client wired per sign-in.
+        linkRouter = LinkRouter(session: session, playbackRouter: playbackRouter)
 
         // Wiring follows the signed-in state wherever it changes, including
         // sign-in and sign-out that happen with no UI on screen. A change
