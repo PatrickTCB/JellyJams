@@ -73,6 +73,10 @@ Right-click on macOS, long-press on iOS, iPadOS, and tvOS — play, shuffle, pla
 
 You can swipe songs in basically any list where you see them on iOS to quickly favourite, play next, add to queue, or remove from a playlist.
 
+### `jellyjams://` links
+
+Open or play a library item from a link: `jellyjams://<serverId>/<itemId>`. Add `?startplayback=true` to play the item instead of opening it (songs play alone, albums and playlists play from the top, artists shuffle). Without the flag, the link navigates to the item — songs open their album. The server id must match the server you're signed in to, and items your account can't see (like another user's private playlist) report "Item not found, or you don't have access to it." Works on macOS, iOS, iPadOS, and tvOS.
+
 ### Lock screen, Control Center, AirPlay, and media-key control via `MPRemoteCommandCenter`
 
 Full Now Playing integration (including lock-screen favourite toggling, AirPlay on iOS, and background audio under the tvOS screen saver). This helps with Siri integration and lets you control speaker usage too — so if you're listening on your HomePod in your dungeon and want to also hear the music in the green house you can say "Hey Siri, play the music in the green house too" and it should work.
