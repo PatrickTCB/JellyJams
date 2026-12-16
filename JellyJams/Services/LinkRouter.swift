@@ -80,7 +80,7 @@ final class LinkRouter {
                 return
             }
             guard !Task.isCancelled else { return }
-            if link.startPlayback {
+            if link.startPlayback && !client.policy.isBrowseOnly {
                 try await play(item, client: client)
             } else {
                 navigate(to: item)
