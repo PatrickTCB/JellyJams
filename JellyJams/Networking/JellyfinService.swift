@@ -6,6 +6,7 @@ import JellyfinAPI
 struct ServerCredentials: Sendable, Hashable {
     var userId: String
     var token: String
+    var policy: UserMediaPolicy?
 }
 
 /// App-level access to Jellyfin built entirely on the official Swift SDK.
@@ -88,6 +89,14 @@ final class JellyfinService: Sendable {
     }
 
     var userId: String? { credentials?.userId }
+    var policy: UserMediaPolicy { credentials?.policy ?? UserMediaPolicy() }
+
+    /// Updated by the session's reachability checks. Until Jellyfin confirms
+    /// this connection is local, apply the remote limit if there is one.
+    @MainActor var isInServerNetwork = false
+    @MainActor var streamingBitrateLimit: Int? {
+        isInServerNetwork ? nil : policy.remoteBitrateLimit
+    }
 
     private func requireUserId() throws -> String {
         guard let userId = credentials?.userId else { throw JellyfinError.notAuthenticated }
@@ -107,9 +116,27 @@ final class JellyfinService: Sendable {
         try await apiClient.send(Paths.getPublicSystemInfo).value
     }
     
-    func ping() async -> Bool {
-        do { _ = try await apiClient.send(Paths.getPingSystem).value; return true }
-        catch { return false }
+    /// Only capped users need Jellyfin's view of the connection. The endpoint
+    /// check doubles as the ping and works behind a reverse proxy, where the
+    /// server address alone can't distinguish a LAN connection from a remote one.
+    func connectionStatus() async -> (reachable: Bool, isInNetwork: Bool) {
+        if policy.remoteBitrateLimit != nil, !policy.isBrowseOnly {
+            do {
+                let endpoint = try await apiClient.send(Paths.getEndpointInfo).value
+                return (true, endpoint.isInNetwork == true || endpoint.isLocal == true)
+            } catch is URLError {
+                return (false, false)
+            } catch {
+                // A server without endpoint information may still be reachable.
+                // Fall back to the usual ping, retaining the remote limit.
+            }
+        }
+        do {
+            _ = try await apiClient.send(Paths.getPingSystem)
+            return (true, false)
+        } catch {
+            return (false, false)
+        }
     }
 
     func authenticateByName(username: String, password: String) async throws -> JellyfinAPI.AuthenticationResult {
@@ -564,8 +591,10 @@ final class JellyfinService: Sendable {
     func streamURL(
         itemId: String?,
         mediaSourceId: String?,
-        playSessionId: String? = nil
+        playSessionId: String? = nil,
+        bitrateLimit: Int? = nil
     ) throws -> URL {
+        guard !policy.isBrowseOnly else { throw JellyfinError.playbackDisabled }
         guard let itemId else { throw JellyfinError.missingItemIdentifier }
         let request = Paths.getAudioStream(
             itemID: itemId,
@@ -574,7 +603,8 @@ final class JellyfinService: Sendable {
                 playSessionID: playSessionId,
                 mediaSourceID: mediaSourceId,
                 deviceID: deviceInfo.deviceId,
-                allowAudioStreamCopy: true
+                allowAudioStreamCopy: true,
+                audioBitRate: policy.requiresNativePlayback ? nil : bitrateLimit
             )
         )
         return try authenticatedMediaURL(for: request)
@@ -583,6 +613,7 @@ final class JellyfinService: Sendable {
     /// Jellyfin checks the user's download permission on this endpoint, even
     /// when the same track is available for streaming.
     func downloadURL(itemId: String?) throws -> URL {
+        guard policy.canDownload else { throw JellyfinError.downloadsDisabled }
         guard let itemId else { throw JellyfinError.missingItemIdentifier }
         return try authenticatedMediaURL(for: Paths.getDownload(itemID: itemId))
     }

@@ -9,6 +9,11 @@ enum JellyfinError: LocalizedError, Sendable, Equatable {
     case incompleteQuickConnectResponse
     case missingItemIdentifier
     case invalidMediaURL
+    case playbackDisabled
+    case downloadsDisabled
+    case missingDownloadedFile
+    case transcodingDisabled
+    case remoteBitrateExceeded
     case emptyPlaylistName
     case emptyCollection(String)
     case emptyInstantMix(String)
@@ -32,6 +37,16 @@ enum JellyfinError: LocalizedError, Sendable, Equatable {
             return "The server returned a media item without an identifier."
         case .invalidMediaURL:
             return "The SDK could not create a valid media URL."
+        case .playbackDisabled:
+            return "You can browse the library, but playback is disabled for your account. Contact your Jellyfin server admin to enable playback."
+        case .downloadsDisabled:
+            return "Downloads are disabled for your Jellyfin account."
+        case .missingDownloadedFile:
+            return "The downloaded file for this track is missing. Try re-downloading it."
+        case .transcodingDisabled:
+            return "This song cannot be played natively and cannot be transcoded due to a policy set by your Jellyfin server admin"
+        case .remoteBitrateExceeded:
+            return "This song exceeds the remote streaming bitrate limit set by your Jellyfin server admin."
         case .emptyPlaylistName:
             return "A playlist needs a name."
         case .emptyCollection(let name):
