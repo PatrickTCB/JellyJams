@@ -28,7 +28,7 @@ final class CarPlayController: NSObject {
     /// connect, and the observations end on disconnect so a detached template
     /// is never updated and a reconnect starts observing afresh.
     private var homeTemplate: CPListTemplate?
-    private var pinnedObservations: [Task<Void, Never>] = []
+    private var connectionObservations: [Task<Void, Never>] = []
     /// A pin refresh in flight, so a second trigger landing mid-request does
     /// not start another one.
     private var isRefreshingPins = false
@@ -50,7 +50,9 @@ final class CarPlayController: NSObject {
         self.downloads = downloads
         self.pinnedItems = pinnedItems
         self.handover = handover
-        observePinnedItems()
+        // Sign-in can happen while the car is attached. Rebuild the tabs
+        // with this account's permissions, just as on a fresh connection.
+        installRootTemplate()
     }
 
     func connect(_ interfaceController: CPInterfaceController) {
@@ -60,16 +62,30 @@ final class CarPlayController: NSObject {
         // — the same end of monitoring as the handover menu's own-device row.
         // A no-op when nothing remote is being controlled.
         handover?.returnToLocal()
+        installRootTemplate()
+    }
+
+    private func installRootTemplate() {
+        guard let interfaceController else { return }
+        connectionObservations.forEach { $0.cancel() }
+        connectionObservations = []
         interfaceController.setRootTemplate(rootTemplate(), animated: false, completion: nil)
         observePinnedItems()
+        if let player {
+            connectionObservations.append(Task { [weak self] in
+                for await message in Observations({ player.errorMessage }) {
+                    if let message, !player.canRetryPlayback { self?.showAlert(message) }
+                }
+            })
+        }
     }
 
     func disconnect(_ interfaceController: CPInterfaceController) {
         if self.interfaceController === interfaceController {
             self.interfaceController = nil
             homeTemplate = nil
-            pinnedObservations.forEach { $0.cancel() }
-            pinnedObservations = []
+            connectionObservations.forEach { $0.cancel() }
+            connectionObservations = []
             presentedAlert = nil
             pendingAlerts = []
         }
@@ -117,6 +133,11 @@ final class CarPlayController: NSObject {
                 },
             ]),
         ])
+        if let message = session?.currentUser?.downloadsDisabledMessage {
+            downloads.updateSections([])
+            downloads.emptyViewTitleVariants = ["Downloads Disabled"]
+            downloads.emptyViewSubtitleVariants = [message]
+        }
 
         let library = CPListTemplate(title: "Library", sections: [
             CPListSection(items: [
@@ -163,8 +184,8 @@ final class CarPlayController: NSObject {
     /// connected update the car's rows live — including a sign-in that
     /// happens after the car is already showing Home.
     private func observePinnedItems() {
-        guard pinnedObservations.isEmpty, let pinnedItems, let homeTemplate else { return }
-        pinnedObservations.append(Task { [weak self] in
+        guard let pinnedItems, let homeTemplate else { return }
+        connectionObservations.append(Task { [weak self] in
             for await entries in Observations({ pinnedItems.entries }) {
                 guard let self else { return }
                 homeTemplate.updateSections([CPListSection(items: entries.map { self.pinnedRow($0) })])
@@ -173,7 +194,7 @@ final class CarPlayController: NSObject {
         // The pin set itself changing — a sign-in restoring pins, a pin made
         // or removed anywhere in the app — is the resolve trigger. Refresh
         // only ever rewrites entries, so this cannot feed itself.
-        pinnedObservations.append(Task { [weak self] in
+        connectionObservations.append(Task { [weak self] in
             for await pins in Observations({ pinnedItems.pins }) {
                 guard !pins.isEmpty else { continue }
                 self?.refreshPins()
@@ -327,6 +348,7 @@ final class CarPlayController: NSObject {
     /// Library tabs, above the navigation rows.
     private func shuffleItem(_ title: String, action: @escaping () -> Void) -> CPListItem {
         let item = CPListItem(text: title, detailText: nil, image: UIImage(systemName: "shuffle"))
+        item.isEnabled = session?.isBrowseOnly != true
         item.handler = { _, completion in
             action()
             completion()
@@ -361,6 +383,7 @@ final class CarPlayController: NSObject {
     private func trackItems(_ tracks: [BaseItemDto]) -> [CPListItem] {
         tracks.enumerated().map { index, track in
             let item = CPListItem(text: track.displayName, detailText: track.subtitleArtist)
+            item.isEnabled = session?.isBrowseOnly != true
             item.handler = { [weak self] _, completion in
                 self?.play(tracks, startAt: index)
                 completion()
@@ -408,6 +431,7 @@ final class CarPlayController: NSObject {
             emptyTitle: "No songs",
             makeRow: { track, index in
                 let item = CPListItem(text: track.displayName, detailText: track.subtitleArtist)
+                item.isEnabled = self.session?.isBrowseOnly != true
                 item.handler = { _, completion in
                     // Read the model's items at tap time so playing a row queues
                     // every page loaded so far, not just the batch it came from.
@@ -465,7 +489,7 @@ final class CarPlayController: NSObject {
     /// (`sortBy: .random`), so a huge library is never paged through, and
     /// playback starts with shuffle on because the row says "Shuffle".
     private func shuffleOnline(_ list: LibraryList) {
-        guard let player, let session else { return }
+        guard let player, let session, !session.isBrowseOnly else { return }
         Task {
             guard let songs = try? await session.library.shuffleSample(for: list),
                   !songs.isEmpty else { return }
@@ -555,7 +579,7 @@ final class CarPlayController: NSObject {
     }
 
     private func shuffleDownloads() {
-        guard let player, let downloads else { return }
+        guard let player, let downloads, session?.canDownload == true else { return }
         let songs = downloads.downloadedSongs()
         guard !songs.isEmpty else { return }
         player.play(songs, shuffled: true)
@@ -565,7 +589,7 @@ final class CarPlayController: NSObject {
     // MARK: - Playback
 
     private func play(_ tracks: [BaseItemDto], startAt index: Int) {
-        guard let player else { return }
+        guard let player, session?.isBrowseOnly != true else { return }
         player.play(tracks, startAt: index)
         pushNowPlaying()
     }
