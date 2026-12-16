@@ -101,6 +101,8 @@ final class DownloadStoreTests: XCTestCase {
         Data(#"{"Items":[\#(items.joined(separator: ","))],"TotalRecordCount":\#(items.count),"StartIndex":0}"#.utf8)
     }
 
+    nonisolated private static let coverData = Data("artwork".utf8)
+
     /// Serves the collection lookups the download paths make — an artist's
     /// albums, and each collection's track listing, keyed by the request's
     /// parentId / artistIds / playlist path — the by-ids lookups (the
@@ -162,12 +164,18 @@ final class DownloadStoreTests: XCTestCase {
             }
 
             // A collection's tracks: `/Items?ParentId=…` or `…&ArtistIds=…`.
-            if url.path.contains("/Items") {
+            if url.path.hasSuffix("/Items") {
                 let id = items.value(for: "parentId") ?? items.values(for: "artistIds").first ?? ""
                 return (response, itemsData((collections[id] ?? []).map(\.json)))
             }
 
-            return (response, Data("audio".utf8))
+            if url.lastPathComponent == "Download" {
+                return (response, Data("audio".utf8))
+            }
+            if url.path.contains("/Images/") {
+                return (response, coverData)
+            }
+            throw URLError(.badURL)
         }
     }
 
@@ -334,9 +342,14 @@ final class DownloadStoreTests: XCTestCase {
         XCTAssertTrue(store.isPlaylistIncomplete(playlist))
     }
 
-    func testAFailedDownloadReportsAnErrorAndLeavesNothingBehind() async throws {
+    func testForbiddenDownloadReportsAnErrorWithoutFallingBackToStreaming() async throws {
+        let recorder = RequestRecorder()
         URLProtocolStub.handler = { request in
-            (try emptyResponse(for: request, statusCode: 500), Data())
+            recorder.record(request)
+            if request.url?.path == "/jellyfin/Items/a/Download" {
+                return (try emptyResponse(for: request, statusCode: 403), Data("Forbidden".utf8))
+            }
+            return (try emptyResponse(for: request, statusCode: 200), Data("audio".utf8))
         }
         let store = try makeStore()
         store.configure(client: TestFixtures.stubbedClient())
@@ -345,8 +358,10 @@ final class DownloadStoreTests: XCTestCase {
         store.download(track)
         try await waitForBatch(store, id: "a")
 
+        XCTAssertEqual(recorder.all.map(\.path), ["/jellyfin/Items/a/Download"])
         XCTAssertFalse(store.isDownloaded(track))
-        XCTAssertNotNil(store.errorMessage)
+        XCTAssertNil(store.localURL(forItemId: "a"))
+        XCTAssertTrue(store.errorMessage?.contains("403") == true)
     }
 
     func testDownloadingWhileSignedOutReportsInsteadOfFailingSilently() throws {
@@ -1123,7 +1138,7 @@ final class DownloadStoreTests: XCTestCase {
         let log = RequestStartLog()
         URLProtocolStub.handler = Self.recordingStarts(in: log, of: try XCTUnwrap(URLProtocolStub.handler))
         URLProtocolStub.responseDelay = { request in
-            request.url?.path.hasSuffix("/stream") == true ? 0.3 : 0
+            request.url?.lastPathComponent == "Download" ? 0.3 : 0
         }
         let store = try makeStore()
         store.configure(client: TestFixtures.stubbedClient())
@@ -1131,7 +1146,7 @@ final class DownloadStoreTests: XCTestCase {
         store.download(albumStub(id: "al1", artist: "Artist"))
         try await waitForBatch(store, id: "al1")
 
-        let firstSong = try XCTUnwrap(log.starts { $0.hasSuffix("/stream") }.min())
+        let firstSong = try XCTUnwrap(log.starts { $0.hasSuffix("/Download") }.min())
         let covers = log.starts { $0.contains("/Images/") }
         XCTAssertEqual(covers.count, 1, "One cover for the album")
         let cover = try XCTUnwrap(covers.first)
@@ -1149,7 +1164,7 @@ final class DownloadStoreTests: XCTestCase {
         let log = RequestStartLog()
         URLProtocolStub.handler = Self.recordingStarts(in: log, of: try XCTUnwrap(URLProtocolStub.handler))
         URLProtocolStub.responseDelay = { request in
-            request.url?.path.hasSuffix("/stream") == true ? 0.3 : 0
+            request.url?.lastPathComponent == "Download" ? 0.3 : 0
         }
         let store = try makeStore()
         store.configure(client: TestFixtures.stubbedClient())
@@ -1157,7 +1172,7 @@ final class DownloadStoreTests: XCTestCase {
         store.download(BaseItemDto(id: "pl1", imageTags: ["Primary": "cover-tag"], name: "pl1", type: .playlist))
         try await waitForBatch(store, id: "pl1")
 
-        let song = try XCTUnwrap(log.starts { $0.hasSuffix("/stream") }.first)
+        let song = try XCTUnwrap(log.starts { $0.hasSuffix("/Download") }.first)
         let cover = try XCTUnwrap(log.starts { $0.contains("/Images/") }.first)
         XCTAssertLessThan(cover.timeIntervalSince(song), 0.25, "The cover was requested before the song landed")
         XCTAssertNotNil(store.artworkEntries["pl1|cover-tag"])
@@ -1170,7 +1185,7 @@ final class DownloadStoreTests: XCTestCase {
         stubCollections(["al1": [trackInAlbum("a1", albumID: "al1", album: "One", imageTag: "cover")]])
         let serving = try XCTUnwrap(URLProtocolStub.handler)
         URLProtocolStub.handler = { request in
-            if request.url?.path.hasSuffix("/stream") == true {
+            if request.url?.lastPathComponent == "Download" {
                 return (try emptyResponse(for: request, statusCode: 500), Data())
             }
             return try serving(request)
@@ -1192,7 +1207,7 @@ final class DownloadStoreTests: XCTestCase {
     func testRemovingADownloadMidwayReclaimsTheCoverFetchedAheadOfItsSongs() async throws {
         stubCollections(["al1": [trackInAlbum("a1", albumID: "al1", album: "One", imageTag: "cover")]])
         URLProtocolStub.responseDelay = { request in
-            request.url?.path.hasSuffix("/stream") == true ? 0.5 : 0
+            request.url?.lastPathComponent == "Download" ? 0.5 : 0
         }
         let directory = newTestDirectory()
         let store = DownloadStore(directory: directory, session: try stubbedSession())
@@ -1222,7 +1237,7 @@ final class DownloadStoreTests: XCTestCase {
     func testTheSyncPassSparesTheCoverOfAPlaylistStillDownloading() async throws {
         stubCollections(["pl1": [TrackStub(id: "x")]])
         URLProtocolStub.responseDelay = { request in
-            request.url?.path.hasSuffix("/stream") == true ? 0.5 : 0
+            request.url?.lastPathComponent == "Download" ? 0.5 : 0
         }
         let store = try makeStore()
         store.configure(client: TestFixtures.stubbedClient())
@@ -1302,9 +1317,7 @@ final class DownloadStoreTests: XCTestCase {
 
     // MARK: - Sizes
 
-    /// The stub answers artwork requests — their path contains `/Items` —
-    /// with an empty collection payload, so a saved cover is this many bytes.
-    private var stubbedCoverSize: Int64 { Int64(Self.itemsData([]).count) }
+    private var stubbedCoverSize: Int64 { Int64(Self.coverData.count) }
 
     /// The header total: every song file and every artwork file, each
     /// counted once however many collections reference it.
@@ -1798,7 +1811,7 @@ final class DownloadStoreTests: XCTestCase {
         let log = RequestStartLog()
         URLProtocolStub.handler = Self.recordingStarts(in: log, of: try XCTUnwrap(URLProtocolStub.handler))
         URLProtocolStub.responseDelay = { request in
-            request.url?.path.hasSuffix("/stream") == true ? 0.3 : 0
+            request.url?.lastPathComponent == "Download" ? 0.3 : 0
         }
         let store = try makeStore()
         store.configure(client: TestFixtures.stubbedClient())
@@ -1806,7 +1819,7 @@ final class DownloadStoreTests: XCTestCase {
         store.download(albumStub(id: "album", artist: "Artist"))
         try await waitForBatch(store, id: "album")
 
-        let starts = log.starts { $0.hasSuffix("/stream") }
+        let starts = log.starts { $0.hasSuffix("/Download") }
         XCTAssertEqual(starts.count, 3)
         let spread = (starts.max() ?? .distantPast).timeIntervalSince(starts.min() ?? .distantPast)
         XCTAssertLessThan(spread, 0.25, "Every transfer started before the first one finished")
@@ -1848,7 +1861,7 @@ final class DownloadStoreTests: XCTestCase {
         let log = RequestStartLog()
         URLProtocolStub.handler = Self.recordingStarts(in: log, of: try XCTUnwrap(URLProtocolStub.handler))
         URLProtocolStub.responseDelay = { request in
-            request.url?.path.hasSuffix("/t1/stream") == true ? 0.3 : 0
+            request.url?.path.hasSuffix("/t1/Download") == true ? 0.3 : 0
         }
         let store = try makeStore()
         store.configure(client: TestFixtures.stubbedClient())
@@ -1861,7 +1874,7 @@ final class DownloadStoreTests: XCTestCase {
         XCTAssertEqual(store.entries["t1"]?.sources, ["album", "playlist"])
         XCTAssertEqual(store.entries["t2"]?.sources, ["album"])
         XCTAssertNotNil(store.localURL(forItemId: "t1"))
-        XCTAssertEqual(log.starts { $0.hasSuffix("/t1/stream") }.count, 1, "The shared song was fetched once")
+        XCTAssertEqual(log.starts { $0.hasSuffix("/t1/Download") }.count, 1, "The shared song was fetched once")
         XCTAssertFalse(store.batches.contains { $0.failed > 0 })
         XCTAssertNil(store.errorMessage)
     }
@@ -1878,7 +1891,7 @@ final class DownloadStoreTests: XCTestCase {
             ],
         ])
         URLProtocolStub.responseDelay = { request in
-            request.url?.path.hasSuffix("/t2/stream") == true ? 0.5 : 0
+            request.url?.path.hasSuffix("/t2/Download") == true ? 0.5 : 0
         }
         let store = try makeStore()
         store.configure(client: TestFixtures.stubbedClient())
@@ -1913,7 +1926,7 @@ final class DownloadStoreTests: XCTestCase {
             ],
         ])
         URLProtocolStub.responseDelay = { request in
-            request.url?.path.hasSuffix("/t2/stream") == true ? 0.3 : 0
+            request.url?.path.hasSuffix("/t2/Download") == true ? 0.3 : 0
         }
         let store = try makeStore()
         store.configure(client: TestFixtures.stubbedClient())
@@ -2007,7 +2020,7 @@ final class DownloadStoreTests: XCTestCase {
             ],
         ])
         URLProtocolStub.responseDelay = { request in
-            request.url?.path.hasSuffix("/t2/stream") == true ? 1 : 0
+            request.url?.path.hasSuffix("/t2/Download") == true ? 1 : 0
         }
         let directory = newTestDirectory()
         // No save scheduled per song comes due during the test.
@@ -2187,7 +2200,7 @@ final class DownloadStoreTests: XCTestCase {
             // cancelled.
             while !Task.isCancelled { await Task.yield() }
             return try await session.download(
-                from: URL(string: "https://example.com/jellyfin/Audio/a/stream")!,
+                from: URL(string: "https://example.com/jellyfin/Items/a/Download")!,
                 description: DownloadStore.audioTransferKey("a")
             )
         }
@@ -2311,12 +2324,14 @@ final class DownloadStoreTests: XCTestCase {
 
     /// The record an adoption depends on is on disk while the transfer is in
     /// flight — keyed by the transfer's key, which its task carries as its
-    /// description, rather than anything from the stream URL, which carries
+    /// description, rather than anything from the download URL, which carries
     /// the access token the manifest must not.
     func testAnInFlightTransferIsRecordedWithoutItsTokenOnDisk() async throws {
         let client = TestFixtures.stubbedClient(token: "s3cret-token")
         URLProtocolStub.handler = { request in
-            (try emptyResponse(for: request, statusCode: 200), Data("audio".utf8))
+            XCTAssertEqual(request.httpMethod, "GET")
+            XCTAssertEqual(RecordedRequest(request).value(for: "ApiKey"), "s3cret-token")
+            return (try emptyResponse(for: request, statusCode: 200), Data("audio".utf8))
         }
         URLProtocolStub.responseDelay = { _ in 0.3 }
         let directory = newTestDirectory()
@@ -2324,8 +2339,6 @@ final class DownloadStoreTests: XCTestCase {
         let store = DownloadStore(directory: directory, session: try stubbedSession(), manifestSaveDelay: .milliseconds(10))
         store.configure(client: client)
 
-        let remote = try client.streamURL(itemId: "a", mediaSourceId: nil)
-        XCTAssertTrue(remote.absoluteString.contains("s3cret-token"), "The stream URL carries the token")
         let key = DownloadStore.audioTransferKey("a")
 
         store.download(TestFixtures.item(id: "a"))
@@ -2602,7 +2615,7 @@ final class DownloadStoreTests: XCTestCase {
             "The song is the delivered file"
         )
         XCTAssertEqual(store.entries["t1"]?.sources, ["album"])
-        XCTAssertTrue(log.starts { $0.hasSuffix("/t1/stream") }.isEmpty, "The song was not downloaded a second time")
+        XCTAssertTrue(log.starts { $0.hasSuffix("/t1/Download") }.isEmpty, "The song was not downloaded a second time")
         XCTAssertNil(store.errorMessage)
     }
 
@@ -2622,13 +2635,13 @@ final class DownloadStoreTests: XCTestCase {
         store.holdTransfersRunningElsewhere([DownloadSession.RunningTransfer(description: "audio|t1", requestURL: nil)])
         store.configure(client: TestFixtures.stubbedClient())
         try await Task.sleep(for: .milliseconds(100))
-        XCTAssertTrue(log.starts { $0.hasSuffix("/t1/stream") }.isEmpty, "The song is left to the transfer still running")
+        XCTAssertTrue(log.starts { $0.hasSuffix("/t1/Download") }.isEmpty, "The song is left to the transfer still running")
 
         store.adoptOrphanedTransfer(delivery(of: "audio|t1", file: nil, statusCode: nil))
         try await waitForBatch(store, id: "album")
 
         XCTAssertNotNil(store.entries["t1"], "The batch fetched the song itself")
-        XCTAssertEqual(log.starts { $0.hasSuffix("/t1/stream") }.count, 1)
+        XCTAssertEqual(log.starts { $0.hasSuffix("/t1/Download") }.count, 1)
     }
 
     /// Removing a resumed batch lets go of the transfers it was waiting on —

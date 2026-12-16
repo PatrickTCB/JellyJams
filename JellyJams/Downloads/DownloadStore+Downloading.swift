@@ -489,7 +489,7 @@ extension DownloadStore {
         beginTransfer(transferKey)
         defer { endTransfer(transferKey) }
         do {
-            let remote = try client.streamURL(itemId: id, mediaSourceId: track.mediaSourceID)
+            let remote = try client.downloadURL(itemId: id)
             // `AVURLAsset` leans on the file extension to pick a parser, so
             // the saved name carries the track's container — reduced to the
             // one extension it can actually open.

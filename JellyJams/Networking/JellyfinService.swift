@@ -577,6 +577,17 @@ final class JellyfinService: Sendable {
                 allowAudioStreamCopy: true
             )
         )
+        return try authenticatedMediaURL(for: request)
+    }
+
+    /// Jellyfin checks the user's download permission on this endpoint, even
+    /// when the same track is available for streaming.
+    func downloadURL(itemId: String?) throws -> URL {
+        guard let itemId else { throw JellyfinError.missingItemIdentifier }
+        return try authenticatedMediaURL(for: Paths.getDownload(itemID: itemId))
+    }
+
+    private func authenticatedMediaURL(for request: Request<Data>) throws -> URL {
         guard let url = apiClient.url(with: request, queryAPIKey: true) else {
             throw JellyfinError.invalidMediaURL
         }
