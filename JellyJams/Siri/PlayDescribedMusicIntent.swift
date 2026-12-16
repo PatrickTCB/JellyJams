@@ -111,6 +111,7 @@ struct PlayDescribedMusicIntent: AppIntent, AudioPlaybackIntent {
         guard let client = services.session.client else {
             throw AppIntentError(wrapping: SiriIntentError.notSignedIn)
         }
+        try SiriPlayback.requirePlayback(client)
         let phrase = description.id.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !phrase.isEmpty, songCount >= 1 else {
             throw AppIntentError(wrapping: SiriIntentError.noMatch(description.id))

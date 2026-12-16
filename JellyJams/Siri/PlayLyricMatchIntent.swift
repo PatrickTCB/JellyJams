@@ -60,6 +60,7 @@ struct PlayLyricMatchIntent: AppIntent, AudioPlaybackIntent {
         guard let client = services.session.client else {
             throw AppIntentError(wrapping: SiriIntentError.notSignedIn)
         }
+        try SiriPlayback.requirePlayback(client)
         let phrase = lyrics.id.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !phrase.isEmpty else {
             throw AppIntentError(wrapping: SiriIntentError.noMatch(lyrics.id))

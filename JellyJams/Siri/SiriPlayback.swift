@@ -8,6 +8,12 @@ import Foundation
 /// all funnel through here.
 enum SiriPlayback {
 
+    static func requirePlayback(_ client: JellyfinService) throws {
+        guard !client.policy.isBrowseOnly else {
+            throw AppIntentError(wrapping: SiriIntentError.playbackDisabled)
+        }
+    }
+
     /// Resolves the candidate to tracks and starts them on `player`.
     ///
     /// Songs play alone, albums and playlists play from their first track,
@@ -27,6 +33,7 @@ enum SiriPlayback {
         player: PlayerController,
         client: JellyfinService
     ) async throws -> String {
+        try requirePlayback(client)
         let tracks: [BaseItemDto]
         var alwaysShuffle = false
         // Repeat is only touched when something asked for it: an explicit
@@ -149,6 +156,7 @@ enum SiriPlayback {
 
 enum SiriIntentError: Error {
     case notSignedIn
+    case playbackDisabled
     case noMatch(String)
     case itemUnavailable
     /// Text to Tunes and lyric matches are Jelly Jams Backend features, and
@@ -165,6 +173,8 @@ extension SiriIntentError: CustomLocalizedStringResourceConvertible {
                 "You need to be signed in to Jelly Jams first. Open the app to sign in.",
                 comment: "Spoken by Siri when a play request arrives while the user is signed out."
             )
+        case .playbackDisabled:
+            LocalizedStringResource("\(JellyfinError.playbackDisabled.userFacingMessage)")
         case .noMatch(let query):
             LocalizedStringResource(
                 "Nothing matched '\(query)' on your Jellyfin server.",
