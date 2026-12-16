@@ -54,6 +54,7 @@ final class MediaIntentHandler: NSObject, INPlayMediaIntentHandling {
     /// search-bearing requests resolve fresh.
     @MainActor
     static func play(_ request: SiriMediaRequest) async -> SiriRequestOutcome {
+        if AppServices.shared.session.isBrowseOnly { return .failure(message(for: .playbackDisabled)) }
         if let identifier = request.concreteIdentifier {
             return await outcome(of: performHandle(identifier: identifier))
         }
@@ -246,6 +247,7 @@ final class MediaIntentHandler: NSObject, INPlayMediaIntentHandling {
             // way forward from here.
             return .failureRequiringAppLaunch
         }
+        guard !client.policy.isBrowseOnly else { return .failure }
 
         do {
             let candidate = try await Self.candidate(identifier: identifier, client: client)
