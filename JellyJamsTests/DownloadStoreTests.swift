@@ -372,6 +372,39 @@ final class DownloadStoreTests: XCTestCase {
         XCTAssertEqual(store.errorMessage, JellyfinError.notAuthenticated.errorDescription)
     }
 
+    func testDisabledDownloadsBlockNewAndInterruptedTransfersAndPlaylistRefresh() throws {
+        let recorder = RequestRecorder()
+        URLProtocolStub.handler = { request in
+            recorder.record(request)
+            return (try emptyResponse(for: request, statusCode: 200), emptyItemsPayload)
+        }
+        let directory = newTestDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try seedManifest(
+            in: directory,
+            pendingTransfers: ["audio|t1": audioRecord("t1")],
+            activeBatches: #"{"album":{"Id":"album","Name":"album","Type":"MusicAlbum"}}"#
+        )
+        let store = DownloadStore(directory: directory, session: try stubbedSession())
+        store.playlists["pl"] = .init(id: "pl", title: "Playlist", trackIDs: ["t1"])
+        let client = TestFixtures.stubbedClient(policy: .init(enableContentDownloading: false))
+        store.configure(client: client)
+        store.refreshPlaylist("pl")
+        store.download(TestFixtures.item(id: "new"))
+
+        XCTAssertTrue(store.batches.isEmpty)
+        XCTAssertTrue(store.pendingTransfers.isEmpty)
+        XCTAssertTrue(store.activeBatchItems.isEmpty)
+        XCTAssertEqual(store.errorMessage, JellyfinError.downloadsDisabled.errorDescription)
+        let file = try parkedFile()
+        store.adoptOrphanedTransfer(delivery(of: "audio|t1", file: file))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertTrue(store.entries.isEmpty)
+        XCTAssertTrue(recorder.all.isEmpty)
+        XCTAssertThrowsError(try client.downloadURL(itemId: "new"))
+        XCTAssertNoThrow(try client.streamURL(itemId: "new", mediaSourceId: nil))
+    }
+
     // MARK: - Derived groups
 
     /// One downloaded song surfaces its album and its artist, even though

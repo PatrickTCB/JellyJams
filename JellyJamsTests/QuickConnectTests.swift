@@ -331,6 +331,70 @@ final class QuickConnectSignInTests: XCTestCase {
         XCTAssertEqual(try Keychain.get(account: "pw-user"), "pw-token")
         let auth = try XCTUnwrap(recorder.all.first { $0.path == "/jellyfin/Users/AuthenticateByName" })
         XCTAssertEqual(auth.method, "POST")
+
+        // A saved account from before policy was stored has no policy key.
+        let restored = makeStore()
+        restored.restore()
+        XCTAssertTrue(restored.isSignedIn)
+        XCTAssertFalse(restored.isBrowseOnly)
+        XCTAssertTrue(restored.canDownload)
+        XCTAssertFalse(restored.isShowingBrowseOnlyNotice)
+        XCTAssertNil(restored.client?.streamingBitrateLimit)
+    }
+
+    func testQuickConnectPersistsMediaPolicyButOnlyWarnsOnSignIn() async throws {
+        URLProtocolStub.handler = signInHandler(policy: #"""
+        {"AuthenticationProviderId":"auth","PasswordResetProviderId":"reset",
+         "EnableMediaPlayback":false,"EnableContentDownloading":false,
+         "EnableAudioPlaybackTranscoding":true,"RemoteClientBitrateLimit":192000,
+         "EnableLyricManagement":true}
+        """#, recorder: RequestRecorder())
+        let store = makeStore()
+        for try await _ in store.quickConnectSignIn(serverURLString: serverAddress) {}
+
+        XCTAssertTrue(store.isBrowseOnly)
+        XCTAssertTrue(store.isShowingBrowseOnlyNotice)
+        XCTAssertFalse(store.canDownload)
+        XCTAssertEqual(store.currentUser?.downloadsDisabledMessage,
+                       "The admin for Jellyfin server https://example.com/jellyfin has disabled downloads for QC User")
+        let restored = makeStore()
+        restored.restore()
+        XCTAssertEqual(restored.currentUser, store.currentUser)
+        XCTAssertTrue(restored.isBrowseOnly)
+        XCTAssertFalse(restored.isShowingBrowseOnlyNotice)
+        let policy = try XCTUnwrap(restored.currentUser?.policy)
+        XCTAssertEqual(policy.enableMediaPlayback, false)
+        XCTAssertEqual(policy.enableContentDownloading, false)
+        XCTAssertEqual(policy.enableAudioPlaybackTranscoding, true)
+        XCTAssertEqual(policy.remoteClientBitrateLimit, 192_000)
+        XCTAssertEqual(policy.enableLyricManagement, true)
+        XCTAssertEqual(restored.client?.policy, policy)
+    }
+
+    func testPasswordSignInAppliesTheBitrateLimitOnlyOutsideTheServerNetwork() async throws {
+        URLProtocolStub.handler = signInHandler(policy: #"""
+        {"AuthenticationProviderId":"auth","PasswordResetProviderId":"reset",
+         "EnableMediaPlayback":true,"EnableContentDownloading":false,"RemoteClientBitrateLimit":128000}
+        """#, recorder: RequestRecorder())
+        let store = makeStore()
+        try await store.signIn(serverURLString: serverAddress, username: "pw-user", password: "pw")
+        let client = try XCTUnwrap(store.client)
+        XCTAssertFalse(store.isShowingBrowseOnlyNotice)
+        XCTAssertFalse(store.canDownload)
+        XCTAssertEqual(client.streamingBitrateLimit, 128_000)
+
+        let requests = RequestRecorder()
+        URLProtocolStub.handler = { request in
+            requests.record(request)
+            let local = requests.all.count == 1
+            return (try emptyResponse(for: request, statusCode: 200),
+                    Data(#"{"IsInNetwork":\#(local),"IsLocal":false}"#.utf8))
+        }
+        await store.checkServerReachability()
+        XCTAssertNil(client.streamingBitrateLimit)
+        await store.checkServerReachability()
+        XCTAssertEqual(client.streamingBitrateLimit, 128_000)
+        XCTAssertEqual(requests.all.map(\.path), ["/jellyfin/System/Endpoint", "/jellyfin/System/Endpoint"])
     }
 
     // MARK: - Fixtures
@@ -353,9 +417,11 @@ final class QuickConnectSignInTests: XCTestCase {
         enabled: Bool = true,
         approvedOnPoll: Int = 1,
         expirePolls: Bool = false,
+        policy: String? = nil,
         recorder: RequestRecorder
     ) -> (URLRequest) throws -> (HTTPURLResponse, Data) {
-        { request in
+        let policyField = policy.map { #", "Policy":\#($0)"# } ?? ""
+        return { request in
             recorder.record(request)
             let path = request.url?.path ?? ""
             switch path {
@@ -384,12 +450,12 @@ final class QuickConnectSignInTests: XCTestCase {
             case "/jellyfin/Users/AuthenticateWithQuickConnect":
                 return (
                     try emptyResponse(for: request, statusCode: 200),
-                    Data(#"{"AccessToken":"qc-token","User":{"Id":"qc-user","Name":"QC User"}}"#.utf8)
+                    Data(#"{"AccessToken":"qc-token","User":{"Id":"qc-user","Name":"QC User"\#(policyField)}}"#.utf8)
                 )
             case "/jellyfin/Users/AuthenticateByName":
                 return (
                     try emptyResponse(for: request, statusCode: 200),
-                    Data(#"{"AccessToken":"pw-token","User":{"Id":"pw-user","Name":"Password User"}}"#.utf8)
+                    Data(#"{"AccessToken":"pw-token","User":{"Id":"pw-user","Name":"Password User"\#(policyField)}}"#.utf8)
                 )
             case "/jellyfin/Sessions/Logout":
                 return (try emptyResponse(for: request, statusCode: 204), Data())

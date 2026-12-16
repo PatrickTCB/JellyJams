@@ -43,13 +43,13 @@ enum TestFixtures {
     /// A client whose requests are served by ``URLProtocolStub``. Pass a
     /// distinctive `token` to assert it never reaches somewhere it must not —
     /// the manifest, say.
-    static func stubbedClient(token: String = "token") -> JellyfinService {
+    static func stubbedClient(token: String = "token", policy: UserMediaPolicy? = nil) -> JellyfinService {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [URLProtocolStub.self]
         return JellyfinService(
             baseURL: URL(string: "https://example.com/jellyfin")!,
             deviceInfo: deviceInfo,
-            credentials: ServerCredentials(userId: "user-id", token: token),
+            credentials: ServerCredentials(userId: "user-id", token: token, policy: policy),
             sessionConfiguration: configuration
         )
     }
