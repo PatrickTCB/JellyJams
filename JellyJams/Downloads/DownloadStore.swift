@@ -433,6 +433,25 @@ final class DownloadStore {
     /// quarantined manifest's audio, a half-adopted transfer — cannot outlive
     /// the wipe either.
     func removeAll() {
+        cancelAllTransfers()
+        // The user asked for a wipe: the locked manifest is deleted with the
+        // rest rather than loaded later.
+        deferredManifestLoad?.cancel()
+        deferredManifestLoad = nil
+        isManifestLoadDeferred = false
+        entries = [:]
+        playlists = [:]
+        artworkEntries = [:]
+        empty(directory)
+        empty(artworkDirectory)
+        persist()
+        // Anything the wipe couldn't delete keeps it offered.
+        noteUnrecordedFiles()
+    }
+
+    /// A disabled account must not resume or adopt a background transfer.
+    /// Stopping transfers is independent of deleting already saved files.
+    private func cancelAllTransfers() {
         for task in batchTasks.values { task.cancel() }
         batchTasks = [:]
         batchRunTokens = [:]
@@ -453,19 +472,6 @@ final class DownloadStore {
         }
         transfersRunningElsewhere = []
         downloadSession.cancelTransfersStartedElsewhere { _ in true }
-        // The user asked for a wipe: the locked manifest is deleted with the
-        // rest rather than loaded later.
-        deferredManifestLoad?.cancel()
-        deferredManifestLoad = nil
-        isManifestLoadDeferred = false
-        entries = [:]
-        playlists = [:]
-        artworkEntries = [:]
-        empty(directory)
-        empty(artworkDirectory)
-        persist()
-        // Anything the wipe couldn't delete keeps it offered.
-        noteUnrecordedFiles()
     }
 
     /// Deletes everything inside `directory` and ensures the directory itself
@@ -502,7 +508,13 @@ final class DownloadStore {
         if errorMessage != Self.manifestUnreadableMessage {
             errorMessage = nil
         }
-        if client != nil {
+        if let client {
+            guard client.policy.canDownload else {
+                let hadTransfers = !activeBatchItems.isEmpty || !pendingTransfers.isEmpty
+                cancelAllTransfers()
+                if hadTransfers { persist() }
+                return
+            }
             resumeInterruptedBatches()
             // Reconciles artist pictures with what is downloaded: fills in the
             // ones saved before pictures came with artists, reclaims the ones

@@ -39,7 +39,7 @@ extension DownloadStore {
     /// re-fetching them, so a resume downloads exactly what the interrupted
     /// run did not finish, in whatever order the files arrived.
     func resumeInterruptedBatches() {
-        guard !hasResumedInterruptedBatches else { return }
+        guard client?.policy.canDownload == true, !hasResumedInterruptedBatches else { return }
         hasResumedInterruptedBatches = true
         guard !activeBatchItems.isEmpty else { return }
         let items = Array(activeBatchItems.values)
@@ -60,6 +60,10 @@ extension DownloadStore {
     func download(_ item: BaseItemDto) {
         guard let client else {
             errorMessage = JellyfinError.notAuthenticated.errorDescription
+            return
+        }
+        guard client.policy.canDownload else {
+            errorMessage = JellyfinError.downloadsDisabled.errorDescription
             return
         }
         guard let id = item.id else {
@@ -164,7 +168,7 @@ extension DownloadStore {
     /// reference, and the record is replaced. Files another download still
     /// requires are kept.
     func refreshPlaylist(_ id: String) {
-        guard let client, let existing = playlists[id] else { return }
+        guard let client, client.policy.canDownload, let existing = playlists[id] else { return }
         guard !batches.contains(where: { $0.id == id }) else { return }
         let run = startBatch(id)
         activeBatchItems[id] = BaseItemDto(id: id, name: existing.title, type: .playlist)
@@ -694,7 +698,8 @@ extension DownloadStore {
     /// in production the only caller is the session's orphaned-transfer
     /// handler, wired in `init`.
     func adoptOrphanedTransfer(_ delivery: DownloadSession.OrphanedTransfer) {
-        guard let key = recordKey(description: delivery.description, requestURL: delivery.requestURL),
+        guard client?.policy.canDownload != false,
+              let key = recordKey(description: delivery.description, requestURL: delivery.requestURL),
               let pending = pendingTransfers[key]
         else {
             if let file = delivery.file { try? FileManager.default.removeItem(at: file) }

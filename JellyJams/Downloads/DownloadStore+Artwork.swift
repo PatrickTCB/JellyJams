@@ -103,7 +103,7 @@ extension DownloadStore {
     /// tab's refresh button calls. A no-op while signed out or while a sync
     /// is already running.
     func refreshArtistArtwork() {
-        guard client != nil else { return }
+        guard client?.policy.canDownload == true else { return }
         startArtistArtworkSync()
     }
 
@@ -150,7 +150,7 @@ extension DownloadStore {
     func syncArtistArtwork() async {
         // Local, and worth doing even when there is nothing to fetch.
         reclaimOrphanedArtistPictures()
-        guard let client, !Task.isCancelled else { return }
+        guard let client, client.policy.canDownload, !Task.isCancelled else { return }
         let missing = downloadedArtists().map(\.id).filter { !artistPictureFileExists(for: $0) }
         guard !missing.isEmpty else { return }
         guard let found = try? await client.getItems(includeItemTypes: [.musicArtist], ids: missing).items else { return }
