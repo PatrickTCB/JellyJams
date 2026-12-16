@@ -88,6 +88,21 @@ extension JellyfinAPI.BaseItemDto {
         mediaSources?.first?.id
     }
 
+    /// A static stream delivers the original bytes: a bitrate hint alone
+    /// cannot make a lossless file smaller. Prefer an existing rendition that
+    /// fits, and leave unrated tracks to the player's best-effort bandwidth cap.
+    func mediaSourceID(withinBitrateLimit limit: Int?) throws -> String? {
+        guard let limit else { return mediaSourceID }
+        let sources = mediaSources ?? []
+        let bitrate = sources.first?.audioBitrate ?? mediaStreams?.first { $0.type == .audio }?.bitRate
+        if let bitrate, bitrate > 0, bitrate <= limit { return mediaSourceID }
+        for source in sources.dropFirst() {
+            if let id = source.id, let bitrate = source.audioBitrate, bitrate <= limit { return id }
+        }
+        if let bitrate, bitrate > limit { throw JellyfinError.remoteBitrateExceeded }
+        return mediaSourceID
+    }
+
     /// A minimal artist item that can be pushed to open this item's artist
     /// page: an album's first album artist, a song's first track artist. The
     /// id is what routing loads by, so a stub carries a full page (see
@@ -118,5 +133,13 @@ extension JellyfinAPI.BaseItemDto {
     var albumNavigationItem: BaseItemDto? {
         guard let id = albumID else { return nil }
         return BaseItemDto(id: id, name: album, type: .musicAlbum)
+    }
+}
+
+private extension JellyfinAPI.MediaSourceInfo {
+    var audioBitrate: Int? {
+        if let bitrate, bitrate > 0 { return bitrate }
+        if let rate = mediaStreams?.first(where: { $0.type == .audio })?.bitRate, rate > 0 { return rate }
+        return nil
     }
 }
