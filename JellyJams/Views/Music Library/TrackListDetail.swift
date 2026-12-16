@@ -177,9 +177,13 @@ struct TrackListDetail: View {
             #if !os(tvOS)
             // On tvOS these live in the header's action row instead — the
             // remote cannot reach toolbar items from the list's focus.
-            ToolbarItem { FavouriteButton(item: headerItem) }
-            ToolbarItem { DownloadButton(item: headerItem) }
-            if downloaded && headerItem.itemType == .playlist {
+            if !session.isBrowseOnly {
+                ToolbarItem { FavouriteButton(item: headerItem) }
+            }
+            if session.canDownload {
+                ToolbarItem { DownloadButton(item: headerItem) }
+            }
+            if session.canDownload && downloaded && headerItem.itemType == .playlist {
                 // A membership snapshot ages. Refreshing is the only way it
                 // changes, and it is a deliberate, online-only action — never
                 // something browsing downloads does by itself.
@@ -200,7 +204,7 @@ struct TrackListDetail: View {
                 }
             }
             #endif
-            if !selectedTracks.isEmpty {
+            if !session.isBrowseOnly && !selectedTracks.isEmpty {
                 ToolbarItem { TrackSelectionMenu(tracks: selectedTracks) }
             }
             if isEditablePlaylist && !selection.isEmpty {
@@ -418,8 +422,10 @@ struct TrackListDetail: View {
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(alignment == .center ? .center : .leading)
             }
-            actions
-                .padding(.top, 6)
+            if !session.isBrowseOnly {
+                actions
+                    .padding(.top, 6)
+            }
         }
         .frame(maxWidth: alignment == .center ? .infinity : nil,
                alignment: alignment == .center ? .center : .leading)
@@ -515,7 +521,7 @@ struct TrackListDetail: View {
     /// server-backed playlist gets drag reordering and batch removal; row
     /// selection itself exists on every collection.
     private var isEditablePlaylist: Bool {
-        headerItem.itemType == .playlist && !downloaded
+        headerItem.itemType == .playlist && !downloaded && !session.isBrowseOnly
     }
 
     private func removeFromPlaylist(_ track: BaseItemDto) {

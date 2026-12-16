@@ -95,7 +95,9 @@ struct MainShellView: View {
             // worth granting when there is a library for Siri to play from.
             // tvOS needs it as much as iOS — the SiriKit Media domain is the
             // only playback path there.
-            .task { MediaIntentHandler.requestAuthorizationIfNeeded() }
+            .task {
+                if !session.isBrowseOnly { MediaIntentHandler.requestAuthorizationIfNeeded() }
+            }
             #endif
     }
 
@@ -122,7 +124,7 @@ struct MainShellView: View {
         #else
         VStack(spacing: 0) {
             sidebarLayout
-            NowPlayingBar()
+            if !session.isBrowseOnly { NowPlayingBar() }
         }
         #endif
     }
@@ -142,7 +144,7 @@ struct MainShellView: View {
                             // it is offered only while one is standing — the same
                             // flag that hides the Mixtapes tab and raises the
                             // sheet.
-                            if preferences.isBackendConfigured {
+                            if canUseTextToTunes {
                                 ToolbarItem(placement: .primaryAction) { textToTunesButton }
                             }
                             ToolbarItem(placement: .primaryAction) { AccountMenu() }
@@ -235,7 +237,7 @@ struct MainShellView: View {
                     // offered there alone — declared first, which is the slot
                     // to the left of the account menu — and only while a
                     // backend is registered to serve it.
-                    if section == .home, preferences.isBackendConfigured {
+                    if section == .home, canUseTextToTunes {
                         ToolbarItem(placement: .primaryAction) { textToTunesButton }
                     }
                     ToolbarItem(placement: .primaryAction) { AccountMenu() }
@@ -253,12 +255,14 @@ struct MainShellView: View {
 
     #if os(tvOS)
     @ViewBuilder private func shellBarActions(for section: LibrarySection) -> some View {
-        if section == .home, preferences.isBackendConfigured {
+        if section == .home, canUseTextToTunes {
             textToTunesButton
         }
         AccountMenu()
     }
     #endif
+
+    private var canUseTextToTunes: Bool { preferences.isBackendConfigured && !session.isBrowseOnly }
 
     /// The Home toolbar's Text to Tunes button: it raises the sheet hosted
     /// above the tabs rather than owning one itself.

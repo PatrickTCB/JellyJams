@@ -168,6 +168,19 @@ struct DownloadsView: View {
     }
 
     var body: some View {
+        if let message = session.currentUser?.downloadsDisabledMessage {
+            ContentUnavailableView(
+                "Downloads Disabled",
+                systemImage: "exclamationmark.triangle",
+                description: Text(verbatim: message)
+            )
+            .navigationTitle("Downloads")
+        } else {
+            downloadedLibrary
+        }
+    }
+
+    private var downloadedLibrary: some View {
         VStack(spacing: 0) {
             Picker("View", selection: $tab) {
                 ForEach(Tab.allCases) { Text($0.title).tag($0) }

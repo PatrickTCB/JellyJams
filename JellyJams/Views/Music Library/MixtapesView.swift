@@ -32,12 +32,18 @@ struct MixtapesView: View {
         model.query(nameFilter: nameFilter)
     }
 
+    /// With playback disabled, let the grid navigate to the playlist.
+    private var selectionAction: ((BaseItemDto) -> Void)? {
+        guard !session.isBrowseOnly else { return nil }
+        return play
+    }
+
     var body: some View {
         ItemGrid(
             model: model,
             emptyMessage: "No mixtapes",
             emptySystemImage: "recordingtape.circle.fill",
-            onSelect: play,
+            onSelect: selectionAction,
             title: mixtapeName
         )
         .navigationTitle(LibrarySection.mixtapes.title)
@@ -62,6 +68,7 @@ struct MixtapesView: View {
             }
             ToolbarItem {
                 newMixtapeButton
+                    .disabled(session.isBrowseOnly)
             }
         }
         #endif

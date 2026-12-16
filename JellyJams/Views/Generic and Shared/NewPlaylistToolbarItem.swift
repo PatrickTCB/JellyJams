@@ -5,6 +5,7 @@ import SwiftUI
 /// Creates an empty playlist via ``PlaylistStore``; pass `onCreated` to react
 /// (e.g. reload the visible list). Failures surface in an error alert.
 private struct NewPlaylistModifier: ViewModifier {
+    @Environment(SessionStore.self) private var session
     @Environment(PlaylistStore.self) private var playlistStore
 
     let onCreated: () async -> Void
@@ -57,6 +58,7 @@ private struct NewPlaylistModifier: ViewModifier {
         } label: {
             Label("New Playlist", systemImage: "plus")
         }
+        .disabled(session.isBrowseOnly)
         #if !os(tvOS)
         .keyboardShortcut("n", modifiers: .command)
         #endif

@@ -13,3 +13,32 @@ import SwiftUI
 final class PlayerPresentation {
     var isShowingPlayer = false
 }
+
+/// A sheet or full-screen player can cover the root alert presenter. Only
+/// the frontmost playback surface should present a failure.
+private struct PlaybackProblemAlert: ViewModifier {
+    @Environment(PlayerController.self) private var player
+    let isActive: Bool
+
+    func body(content: Content) -> some View {
+        content.alert(
+            "Playback Problem",
+            isPresented: Binding(
+                get: { isActive && player.errorMessage != nil },
+                set: { if !$0 && isActive { player.dismissError() } }
+            )
+        ) {
+            if player.canRetryPlayback { Button("Retry") { player.retry() } }
+            if player.canGoNext { Button("Skip") { player.next() } }
+            Button("OK", role: .cancel) { player.dismissError() }
+        } message: {
+            Text(player.errorMessage ?? "")
+        }
+    }
+}
+
+extension View {
+    func playbackProblemAlert(isActive: Bool = true) -> some View {
+        modifier(PlaybackProblemAlert(isActive: isActive))
+    }
+}

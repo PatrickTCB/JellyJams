@@ -16,7 +16,7 @@ struct HomeItemTile: View {
 
     var body: some View {
         Group {
-            if let onSelect {
+            if let onSelect, !session.isBrowseOnly {
                 Button { onSelect(item) } label: { cell }
             } else {
                 NavigationLink(value: item) { cell }

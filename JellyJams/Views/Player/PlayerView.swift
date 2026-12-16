@@ -35,6 +35,13 @@ struct PlayerView: View {
     #endif
 
     var body: some View {
+        playerContent
+            .playbackProblemAlert(isActive: !showingQueue && !isPresentingLyrics)
+            .sheet(isPresented: $showingQueue) { QueueView().playbackProblemAlert() }
+            .sheet(isPresented: $isPresentingLyrics) { LyricsView().playbackProblemAlert() }
+    }
+
+    private var playerContent: some View {
         #if os(tvOS)
         HStack(spacing: 24) {
             Spacer(minLength: 0)
@@ -80,12 +87,6 @@ struct PlayerView: View {
                 .ignoresSafeArea()
         )
         .remotePlayPause()
-        // The cover raises the queue and lyrics sheets too. These live on the
-        // tvOS branch as well as the non-tvOS one below: attached only there,
-        // the TV's lyrics and queue buttons set their flags with nothing
-        // watching them, so a press appears to do nothing.
-        .sheet(isPresented: $showingQueue) { QueueView() }
-        .sheet(isPresented: $isPresentingLyrics) { LyricsView() }
         #else
         VStack(spacing: 24) {
             handle
@@ -125,8 +126,6 @@ struct PlayerView: View {
         .padding()
         .frame(minWidth: 360, minHeight: 520)
         .clearsInitialKeyboardFocus()
-        .sheet(isPresented: $showingQueue) { QueueView() }
-        .sheet(isPresented: $isPresentingLyrics) { LyricsView() }
         #endif
     }
 

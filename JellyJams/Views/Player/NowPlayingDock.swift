@@ -20,9 +20,11 @@ extension View {
 /// flips, which throws away every tab's `@State` — including its navigation
 /// stack. A condition-free application sidesteps that entirely.
 private struct NowPlayingTabAccessoryModifier: ViewModifier {
+    @Environment(SessionStore.self) private var session
+
     func body(content: Content) -> some View {
         content
-            .tabViewBottomAccessory {
+            .tabViewBottomAccessory(isEnabled: !session.isBrowseOnly) {
                 NowPlayingTabAccessory()
             }
             .tabBarMinimizeBehavior(.onScrollDown)

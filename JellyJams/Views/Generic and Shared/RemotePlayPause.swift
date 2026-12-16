@@ -37,6 +37,7 @@ extension FocusedValues {
 /// looking at therefore wears this — the shell once at its root, and each
 /// sheet on its own content.
 private struct RemotePlayPauseModifier: ViewModifier {
+    @Environment(SessionStore.self) private var session
     @Environment(PlayerController.self) private var player
     @Environment(PlaybackRouter.self) private var playbackRouter
     @FocusedValue(\.remotePlayAction) private var focusedPlayAction
@@ -44,6 +45,7 @@ private struct RemotePlayPauseModifier: ViewModifier {
     func body(content: Content) -> some View {
         #if os(tvOS)
         content.onPlayPauseCommand {
+            guard !session.isBrowseOnly else { return }
             // A monitored session's play/pause commands the source over
             // POST /control; it must not start whatever focused item the
             // listener happens to be browsing.

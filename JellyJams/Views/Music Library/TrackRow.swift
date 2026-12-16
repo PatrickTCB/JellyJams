@@ -82,7 +82,7 @@ struct TrackRow: View {
     var body: some View {
         playTarget
             .contextMenu { contextMenu }
-            .onAppear { if !offlineBrowsing { playlistStore.refreshIfNeeded() } }
+            .onAppear { if !offlineBrowsing && !session.isBrowseOnly { playlistStore.refreshIfNeeded() } }
             .alert("New Playlist", isPresented: $isPresentingNewPlaylist) {
                 TextField("Name", text: $newPlaylistName)
                 Button("Cancel", role: .cancel) { newPlaylistName = "" }
@@ -99,22 +99,26 @@ struct TrackRow: View {
             #endif
             #if os(iOS)
             .swipeActions(edge: .leading) {
-                Button {
-                    favourites.toggle(track)
-                } label: {
-                    Label(isFavourite ? "Unfavourite" : "Favourite", systemImage: isFavourite ? "heart.slash" : "heart")
+                if !session.isBrowseOnly {
+                    Button {
+                        favourites.toggle(track)
+                    } label: {
+                        Label(isFavourite ? "Unfavourite" : "Favourite", systemImage: isFavourite ? "heart.slash" : "heart")
+                    }
+                    .tint(.red)
                 }
-                .tint(.red)
             }
             .swipeActions(edge: .trailing) {
-                Button { playbackRouter.surface.playNext([track]) } label: { Label("Play Next", systemImage: "text.insert") }
-                    .tint(.accentColor)
-                if let onRemoveFromPlaylist {
-                    Button(role: .destructive, action: onRemoveFromPlaylist) {
-                        Label("Remove from Playlist", systemImage: "minus.circle")
+                if !session.isBrowseOnly {
+                    Button { playbackRouter.surface.playNext([track]) } label: { Label("Play Next", systemImage: "text.insert") }
+                        .tint(.accentColor)
+                    if let onRemoveFromPlaylist {
+                        Button(role: .destructive, action: onRemoveFromPlaylist) {
+                            Label("Remove from Playlist", systemImage: "minus.circle")
+                        }
+                    } else {
+                        Button { playbackRouter.surface.addToQueue([track]) } label: { Label("Queue", systemImage: "text.append") }
                     }
-                } else {
-                    Button { playbackRouter.surface.addToQueue([track]) } label: { Label("Queue", systemImage: "text.append") }
                 }
             }
             #endif
@@ -128,6 +132,17 @@ struct TrackRow: View {
     /// list is NOT in edit mode (in edit mode the tap toggles the row's
     /// checkmark, so the label must not compete with it as a button).
     @ViewBuilder private var playTarget: some View {
+        if session.isBrowseOnly {
+            rowLabel
+                #if os(tvOS)
+                .focusable()
+                #endif
+        } else {
+            interactiveRow
+        }
+    }
+
+    @ViewBuilder private var interactiveRow: some View {
         switch tapBehavior {
         case .play:
             playButton
@@ -174,10 +189,10 @@ struct TrackRow: View {
             #if !os(tvOS)
             // No download badges on tvOS: the system can purge anything
             // downloaded without warning, so the feature is hidden there.
-            if downloads.isBusy(track) {
+            if session.canDownload && downloads.isBusy(track) {
                 ProgressView()
                     .controlSize(.small)
-            } else if isDownloaded {
+            } else if session.canDownload && isDownloaded {
                 Image(systemName: "arrow.down.circle.fill")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -260,7 +275,7 @@ struct TrackRow: View {
     private var allDownloaded: Bool { contextTracks.allSatisfy(downloads.isDownloaded) }
     #endif
 
-    @ViewBuilder private var contextMenu: some View {
+    @ViewBuilder private var playbackAndPlaylistActions: some View {
         Button { onPlay() } label: { Label("Play", systemImage: "play.fill") }
         Button { playbackRouter.surface.playNext(contextTracks) } label: { Label("Play Next", systemImage: "text.insert") }
         Button { playbackRouter.surface.addToQueue(contextTracks) } label: { Label("Add to Queue", systemImage: "text.append") }
@@ -298,6 +313,10 @@ struct TrackRow: View {
                 Label("Remove from Playlist", systemImage: "minus.circle")
             }
         }
+    }
+
+    @ViewBuilder private var contextMenu: some View {
+        if !session.isBrowseOnly { playbackAndPlaylistActions }
 
         // The artist and album pages load from the server, as do the
         // lyrics, so browsing downloads doesn't offer them — the rule
@@ -322,12 +341,14 @@ struct TrackRow: View {
             .disabled(!track.supportsLyrics)
         }
 
-        Divider()
-        Button { toggleFavourites() } label: {
-            Label(allFavourite ? "Remove from Favourites" : "Add to Favourites",
-                  systemImage: allFavourite ? "heart.slash" : "heart")
+        if !session.isBrowseOnly {
+            Divider()
+            Button { toggleFavourites() } label: {
+                Label(allFavourite ? "Remove from Favourites" : "Add to Favourites",
+                      systemImage: allFavourite ? "heart.slash" : "heart")
+            }
+            .disabled(contextTracks.contains { favourites.isBusy($0) })
         }
-        .disabled(contextTracks.contains { favourites.isBusy($0) })
         #if !os(tvOS)
         // One song has a link to share; a multi-row selection doesn't —
         // the rule Instant Mix follows. No share sheet on tvOS either.
@@ -338,6 +359,12 @@ struct TrackRow: View {
             }
             .disabled(track.id == nil || session.currentUser == nil)
         }
+        if session.canDownload { downloadAction }
+        #endif
+    }
+
+    #if !os(tvOS)
+    @ViewBuilder private var downloadAction: some View {
         Divider()
         Button {
             if allDownloaded {
@@ -354,8 +381,8 @@ struct TrackRow: View {
             )
         }
         .disabled(contextTracks.contains { downloads.isBusy($0) })
-        #endif
     }
+    #endif
 
     /// Favourites every track the menu acts on: removes the favourite from
     /// all when all are favourited, otherwise adds only the missing ones (a

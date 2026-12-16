@@ -46,7 +46,7 @@ struct ItemContextMenu: ViewModifier {
     func body(content: Content) -> some View {
         content
             .contextMenu { menuItems }
-            .onAppear { if !offlineBrowsing { playlistStore.refreshIfNeeded() } }
+            .onAppear { if !offlineBrowsing && !session.isBrowseOnly { playlistStore.refreshIfNeeded() } }
             .alert("New Playlist", isPresented: $isPresentingNewPlaylist) {
                 TextField("Name", text: $newPlaylistName)
                 Button("Cancel", role: .cancel) { newPlaylistName = "" }
@@ -72,7 +72,7 @@ struct ItemContextMenu: ViewModifier {
 
     // MARK: - Menu
 
-    @ViewBuilder private var menuItems: some View {
+    @ViewBuilder private var playbackAndPlaylistActions: some View {
         Button { perform(.play) } label: { Label("Play", systemImage: "play.fill") }
         Button { perform(.shuffle) } label: { Label("Shuffle", systemImage: "shuffle") }
         Button { perform(.playNext) } label: { Label("Play Next", systemImage: "text.insert") }
@@ -104,6 +104,10 @@ struct ItemContextMenu: ViewModifier {
         // Bans only appear for items that can be banned (albums and artists —
         // not playlists or genres), and only while the backend can take them.
         BanMenu(item: item)
+    }
+
+    @ViewBuilder private var menuItems: some View {
+        if !session.isBrowseOnly { playbackAndPlaylistActions }
 
         // The artist page loads from the server, so browsing downloads
         // doesn't offer it — the rule Instant Mix follows.
@@ -116,13 +120,15 @@ struct ItemContextMenu: ViewModifier {
 
         Divider()
 
-        Button { favourites.toggle(item) } label: {
-            Label(
-                favourites.isFavourite(item) ? "Remove from Favourites" : "Add to Favourites",
-                systemImage: favourites.isFavourite(item) ? "heart.slash" : "heart"
-            )
+        if !session.isBrowseOnly {
+            Button { favourites.toggle(item) } label: {
+                Label(
+                    favourites.isFavourite(item) ? "Remove from Favourites" : "Add to Favourites",
+                    systemImage: favourites.isFavourite(item) ? "heart.slash" : "heart"
+                )
+            }
+            .disabled(favourites.isBusy(item))
         }
-        .disabled(favourites.isBusy(item))
 
         if let pinKind = pinnedItems.kind(for: item) {
             if pinnedItems.contains(item) {
@@ -154,20 +160,22 @@ struct ItemContextMenu: ViewModifier {
 
         // No download actions on tvOS: the system can purge anything
         // downloaded without warning, so the feature is hidden there.
-        Divider()
-        Button {
-            if downloads.isDownloaded(item) {
-                downloads.remove(item)
-            } else {
-                downloads.download(item)
+        if session.canDownload {
+            Divider()
+            Button {
+                if downloads.isDownloaded(item) {
+                    downloads.remove(item)
+                } else {
+                    downloads.download(item)
+                }
+            } label: {
+                Label(
+                    downloads.isDownloaded(item) ? "Remove Download" : "Download",
+                    systemImage: downloads.isDownloaded(item) ? "arrow.down.circle.fill" : "arrow.down.circle"
+                )
             }
-        } label: {
-            Label(
-                downloads.isDownloaded(item) ? "Remove Download" : "Download",
-                systemImage: downloads.isDownloaded(item) ? "arrow.down.circle.fill" : "arrow.down.circle"
-            )
+            .disabled(downloads.isBusy(item))
         }
-        .disabled(downloads.isBusy(item))
         #endif
 
         if isPlaylist {
@@ -186,6 +194,7 @@ struct ItemContextMenu: ViewModifier {
             } label: {
                 Label("Delete Playlist", systemImage: "trash")
             }
+            .disabled(session.isBrowseOnly)
         }
     }
 

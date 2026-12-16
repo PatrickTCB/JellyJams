@@ -34,6 +34,11 @@ struct RootContainerView: View {
         .onOpenURL { url in
             linkRouter.handle(url)
         }
+        .alert("Browsing Only", isPresented: Bindable(session).isShowingBrowseOnlyNotice) {
+            Button("OK", role: .cancel) { }
+        } message: {
+            Text(JellyfinError.playbackDisabled.userFacingMessage)
+        }
         .alert(
             "Account Error",
             isPresented: Binding(
@@ -59,21 +64,7 @@ struct RootContainerView: View {
         } message: {
             Text(linkRouter.errorMessage ?? "")
         }
-        .alert(
-            "Playback Problem",
-            isPresented: Binding(
-                get: { player.errorMessage != nil },
-                set: { if !$0 { player.dismissError() } }
-            )
-        ) {
-            Button("Retry") { player.retry() }
-            if player.canGoNext {
-                Button("Skip") { player.next() }
-            }
-            Button("OK", role: .cancel) { player.dismissError() }
-        } message: {
-            Text(player.errorMessage ?? "")
-        }
+        .playbackProblemAlert(isActive: !playerPresentation.isShowingPlayer)
         // A handover failure — a takeover the source refused or never
         // answered — is raised from the player's Move button, hosted here
         // for the same reason as the rest: the alert outlives the affordance.

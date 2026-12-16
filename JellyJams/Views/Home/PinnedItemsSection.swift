@@ -90,7 +90,7 @@ struct PinnedItemsSection: View {
     private func use(_ entry: PinnedItemsStore.Entry) async {
         switch await pinnedItems.use(entry, using: session.library) {
         case .resolved(let item):
-            if preferences.isMixtape(item) {
+            if preferences.isMixtape(item), !session.isBrowseOnly {
                 MixtapePlayback.play(
                     item,
                     mixtapeName: preferences.mixtapeName(for: item),

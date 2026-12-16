@@ -17,7 +17,7 @@ struct ShuffleSongsButton: View {
         Button(action: shuffle) {
             Label("Shuffle", systemImage: "shuffle")
         }
-        .disabled(isDisabled || isLoading)
+        .disabled(isDisabled || isLoading || session.isBrowseOnly)
     }
 
     private func shuffle() {

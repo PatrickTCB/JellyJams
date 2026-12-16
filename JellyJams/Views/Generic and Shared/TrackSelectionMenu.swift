@@ -12,7 +12,7 @@ struct TrackSelectionMenu: View {
     /// The selected tracks in list order.
     let tracks: [BaseItemDto]
 
-    @Environment(PlayerController.self) private var player
+    @Environment(SessionStore.self) private var session
     @Environment(PlaybackRouter.self) private var playbackRouter
     @Environment(PlaylistStore.self) private var playlistStore
     @Environment(\.offlineBrowsing) private var offlineBrowsing
@@ -48,7 +48,8 @@ struct TrackSelectionMenu: View {
         } label: {
             Label("\(tracks.count) Selected", systemImage: "checkmark.circle")
         }
-        .onAppear { if !offlineBrowsing { playlistStore.refreshIfNeeded() } }
+        .disabled(session.isBrowseOnly)
+        .onAppear { if !offlineBrowsing && !session.isBrowseOnly { playlistStore.refreshIfNeeded() } }
         .alert("New Playlist", isPresented: $isPresentingNewPlaylist) {
             TextField("Name", text: $newPlaylistName)
             Button("Cancel", role: .cancel) { newPlaylistName = "" }

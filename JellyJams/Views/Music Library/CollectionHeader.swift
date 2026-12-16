@@ -103,6 +103,7 @@ struct CollectionHeader: View {
 
                 FavouriteButton(item: item, size: .title2)
             }
+            .disabled(session.isBrowseOnly)
             .padding(.top, 6)
         }
         .frame(maxWidth: alignment == .center ? .infinity : nil,
