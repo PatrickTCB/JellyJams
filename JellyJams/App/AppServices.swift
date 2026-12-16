@@ -37,6 +37,7 @@ final class AppServices {
     /// The signed-in state the graph was last wired for, so wiring re-runs on
     /// every transition but never twice for the same state.
     private var lastWiredSignedIn: Bool?
+    private weak var lastWiredClient: JellyfinService?
 
     private init() {
         // The player UI follows whichever playback is active — the local
@@ -141,9 +142,10 @@ final class AppServices {
     /// state standing, or every relaunch would be a reset.
     private func wire(client: JellyfinService?, user: SessionStore.StoredUser?) {
         let signedIn = client != nil && user != nil
-        guard lastWiredSignedIn != signedIn else { return }
+        guard lastWiredSignedIn != signedIn || lastWiredClient !== client else { return }
         let isSigningOut = lastWiredSignedIn == true && !signedIn
         lastWiredSignedIn = signedIn
+        lastWiredClient = client
 
         player.configure(downloads: downloads)
         player.configure(preferences: preferences)
@@ -155,7 +157,9 @@ final class AppServices {
         if signedIn {
             player.configure(client: client)
             player.configure(favourites: favourites)
-            handover.configure(client: client, user: user, deviceInfo: session.deviceInfo)
+            let playbackClient = session.isBrowseOnly ? nil : client
+            if session.isBrowseOnly { playerPresentation.isShowingPlayer = false }
+            handover.configure(client: playbackClient, user: user, deviceInfo: session.deviceInfo)
             downloads.configure(client: client)
             playlistStore.configure(client: client)
             favourites.configure(client: client)
@@ -169,11 +173,12 @@ final class AppServices {
             #endif
             Task {
                 await session.checkServerReachability()
+                guard session.client === client else { return }
                 player.restorePlaybackState()
                 #if os(iOS) || os(tvOS)
                 // Classic Siri's app selection weighs the published library
                 // context; refresh it now there is a library to describe.
-                await SiriMediaUserContext.publish(client: client)
+                await SiriMediaUserContext.publish(client: playbackClient)
                 #endif
             }
         } else {
