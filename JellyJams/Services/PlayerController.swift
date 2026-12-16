@@ -104,9 +104,9 @@ final class PlayerController {
     private(set) var currentIndex: Int?
     private(set) var isPlaying = false
     private(set) var isShuffled = false
-    /// A user-facing message set when a track fails to load or play. Views
-    /// observe this to present an alert offering Retry / Skip.
     private(set) var errorMessage: String?
+    /// Policy failures cannot be resolved by retrying the same request.
+    private(set) var canRetryPlayback = true
     var repeatMode: RepeatMode = .repeatNone {
         didSet {
             updateNowPlaying()
@@ -213,6 +213,7 @@ final class PlayerController {
     /// while the controller is away.
     private(set) var listenId = UUID()
     @ObservationIgnored private var playSessionId = UUID().uuidString
+    @ObservationIgnored private var playingMediaSourceID: String?
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private var lastProgressReport = Date.distantPast
@@ -339,6 +340,7 @@ final class PlayerController {
     }
 
     func configure(client: JellyfinService?) {
+        if client?.policy.isBrowseOnly == true { clearQueue() }
         self.client = client
     }
 
@@ -461,7 +463,7 @@ final class PlayerController {
 
     func restorePlaybackState() {
         #if os(iOS)
-        guard let client, let data = defaults.data(forKey: playbackStateKey) else { return }
+        guard let client, !client.policy.isBrowseOnly, let data = defaults.data(forKey: playbackStateKey) else { return }
         guard let state = try? JSONDecoder().decode(PlaybackState.self, from: data) else {
             clearSavedPlaybackState()
             return
@@ -487,6 +489,7 @@ final class PlayerController {
         client: JellyfinService,
         replacing: Bool = false
     ) async -> Bool {
+        guard !client.policy.isBrowseOnly else { return false }
         let savedIDs = state.queue.map(\.itemId)
         var seen = Set<String>()
         let uniqueIDs = savedIDs.filter { !$0.isEmpty && seen.insert($0).inserted }
@@ -501,6 +504,7 @@ final class PlayerController {
             // No server: whatever was downloaded can still be restored, from
             // the snapshot saved with its file.
             playbackLogger.debug("Could not fetch the saved queue: \(error.localizedDescription, privacy: .public)")
+            guard client.policy.canDownload else { return false }
             for id in uniqueIDs {
                 if let track = downloads?.downloadedTrack(id: id) { itemsByID[id] = track }
             }
@@ -512,6 +516,7 @@ final class PlayerController {
         // stale saved queue must not replace it, nor disturb the newer queue's
         // saved state. A takeover, by contrast, is a deliberate replacement of
         // whatever is queued.
+        guard self.client === client else { return false }
         if !replacing {
             guard queue.isEmpty else {
                 return false
@@ -565,6 +570,7 @@ final class PlayerController {
             currentIndex = index
             clock.currentTime = resumeTime
             startPlayback(at: index, reportingPreviousItem: false, resuming: false)
+            guard player.currentItem != nil else { return false }
             if resumeTime > 0 {
                 seek(to: resumeTime)
             }
@@ -713,6 +719,7 @@ final class PlayerController {
     // MARK: - Transport
 
     func play(_ items: [BaseItemDto], startAt index: Int = 0, shuffled: Bool = false, source: BaseItemDto? = nil) {
+        guard client?.policy.isBrowseOnly != true else { return }
         let indexedAudioItems = items.enumerated().filter {
             $0.element.itemType == .audio || $0.element.itemType == nil
         }
@@ -750,6 +757,7 @@ final class PlayerController {
     /// Inserts a whole collection directly after the current track, preserving
     /// its order. Starts playback instead when nothing is queued yet.
     func playNext(_ items: [BaseItemDto]) {
+        guard client?.policy.isBrowseOnly != true else { return }
         let audioItems = items.filter { $0.itemType == .audio || $0.itemType == nil }
         guard !audioItems.isEmpty else { return }
         guard let index = currentIndex, queue.indices.contains(index) else {
@@ -775,6 +783,7 @@ final class PlayerController {
     }
 
     func addToQueue(_ items: [BaseItemDto]) {
+        guard client?.policy.isBrowseOnly != true else { return }
         let audioItems = items.filter { $0.itemType == .audio || $0.itemType == nil }
         if queue.isEmpty {
             play(audioItems)
@@ -831,7 +840,8 @@ final class PlayerController {
     private static let fallbackQueueLimit = 300
 
     func resume() {
-        guard currentItem != nil else { return }
+        guard client?.policy.isBrowseOnly != true, currentItem != nil,
+              let item = player.currentItem, item.status != .failed else { return }
         startPlayer()
         isPlaying = true
         updateNowPlaying()
@@ -1110,36 +1120,30 @@ final class PlayerController {
         reportingPreviousItem: Bool = true,
         resuming: Bool = true
     ) {
-        guard let client, queue.indices.contains(index) else { return }
+        guard let client, !client.policy.isBrowseOnly, queue.indices.contains(index) else { return }
         playbackLogger.debug("Loading queue index \(index) of \(self.queue.count)\(resuming ? " (playing)" : " (paused)")")
         let item = queue[index].item
         let nextPlaySessionId = UUID().uuidString
+        let isDownloaded = client.policy.canDownload && downloads?.isDownloaded(item) == true
+        let limit = isDownloaded ? nil : client.streamingBitrateLimit
         let streamURL: URL
-        let isDownloaded = downloads?.isDownloaded(item) == true
-        if isDownloaded, let localURL = downloads?.localURL(forItemId: item.id ?? "") {
-            streamURL = localURL
-        } else if !isDownloaded {
-            do {
+        let mediaSourceID: String?
+        do {
+            mediaSourceID = try item.mediaSourceID(withinBitrateLimit: limit)
+            if isDownloaded {
+                guard let localURL = downloads?.localURL(forItemId: item.id ?? "") else {
+                    throw JellyfinError.missingDownloadedFile
+                }
+                streamURL = localURL
+            } else {
                 streamURL = try client.streamURL(
                     itemId: item.id,
-                    mediaSourceId: item.mediaSourceID,
-                    playSessionId: nextPlaySessionId
+                    mediaSourceId: mediaSourceID,
+                    playSessionId: nextPlaySessionId,
+                    bitrateLimit: limit
                 )
-            } catch {
-                playbackLogger.error("Could not create audio stream URL: \(error.localizedDescription, privacy: .public)")
-                if reportingPreviousItem {
-                    reportStopped()
-                }
-                player.replaceCurrentItem(with: nil)
-                currentIndex = index
-                clock.currentTime = 0
-                clock.duration = 0
-                failPlayback(reason: error.userFacingMessage)
-                savePlaybackState()
-                return
             }
-        } else {
-            // Track is marked as downloaded but local file is missing — data loss.
+        } catch {
             if reportingPreviousItem {
                 reportStopped()
             }
@@ -1147,7 +1151,7 @@ final class PlayerController {
             currentIndex = index
             clock.currentTime = 0
             clock.duration = 0
-            failPlayback(reason: "The downloaded file for this track is missing. Try re-downloading it.")
+            failPlayback(error)
             savePlaybackState()
             return
         }
@@ -1156,6 +1160,7 @@ final class PlayerController {
         }
         currentIndex = index
         playSessionId = nextPlaySessionId
+        playingMediaSourceID = mediaSourceID
         errorMessage = nil
         // The loudness normalization this track was measured at, in dB — the
         // track's own gain or its album's, or none when the feature is off or
@@ -1166,6 +1171,7 @@ final class PlayerController {
             : 0
         let asset = AVURLAsset(url: streamURL)
         let playerItem = AVPlayerItem(asset: asset)
+        if let limit { playerItem.preferredPeakBitRate = Double(limit) }
         observeStatus(of: playerItem)
         player.replaceCurrentItem(with: playerItem)
         clock.currentTime = 0
@@ -1308,10 +1314,7 @@ final class PlayerController {
                       let current = self.player.currentItem,
                       ObjectIdentifier(current) == failedItemID
                 else { return }
-                let statusCode = await Self.lastErrorStatusCode(of: current)
-                // The fetch suspends; make sure the item is still current.
-                guard self.player.currentItem.map(ObjectIdentifier.init) == failedItemID else { return }
-                self.failPlayback(reason: Self.reason(from: error, statusCode: statusCode))
+                await self.handleFailure(of: current, error: error)
             }
         }
     }
@@ -1329,28 +1332,66 @@ final class PlayerController {
                       ObjectIdentifier(current) == observedItemID,
                       current.status == .failed
                 else { return }
-                let statusCode = await Self.lastErrorStatusCode(of: current)
-                // The fetch suspends; make sure the item is still current.
-                guard self.player.currentItem.map(ObjectIdentifier.init) == observedItemID else { return }
-                self.failPlayback(reason: Self.reason(from: current.error, statusCode: statusCode))
+                await self.handleFailure(of: current, error: current.error)
             }
         }
+    }
+
+    private func handleFailure(of item: AVPlayerItem, error: Error?) async {
+        let statusCode = await Self.lastErrorStatusCode(of: item)
+        var unplayable = false
+        if client?.policy.requiresNativePlayback == true, !(400...599).contains(statusCode ?? 0) {
+            unplayable = Self.isFormatFailure(error)
+            // AVPlayer can report an ambiguous load failure for a format it
+            // cannot open. Only a definite `false` from the asset counts;
+            // a failed network request throws instead.
+            if !unplayable, (error as? AVError)?.code == .failedToLoadMediaData {
+                unplayable = (try? await item.asset.load(.isPlayable)) == false
+            }
+        }
+        // Both lookups can suspend while the listener changes tracks.
+        guard player.currentItem === item else { return }
+        failPlayback(error, statusCode: statusCode, cannotTranscode: unplayable)
     }
 
     /// Stops on the failed track and publishes a message. We deliberately do not
     /// auto-skip: if the cause is server-wide (expired token, server asleep) that
     /// would storm through the whole queue firing errors and hide the real cause.
-    private func failPlayback(reason: String) {
+    private func failPlayback(_ error: Error?, statusCode: Int? = nil, cannotTranscode: Bool = false) {
         reportStopped(failed: true)
         itemStatusObserver?.invalidate()
         itemStatusObserver = nil
         isPlaybackRequested = false
         player.pause()
         isPlaying = false
-        let name = currentItem?.displayName ?? "this track"
-        errorMessage = "Couldn’t play “\(name)”. \(reason)"
+        let reason = Self.reason(from: error, statusCode: statusCode)
+        let exceedsLimit = error as? JellyfinError == .remoteBitrateExceeded
+        if cannotTranscode || (exceedsLimit && client?.policy.requiresNativePlayback == true) {
+            errorMessage = JellyfinError.transcodingDisabled.errorDescription
+            canRetryPlayback = false
+        } else {
+            let name = currentItem?.displayName ?? "this track"
+            errorMessage = "Couldn’t play “\(name)”. \(reason)"
+            canRetryPlayback = !exceedsLimit
+        }
         updateNowPlaying()
         playbackLogger.error("Playback failed: \(reason, privacy: .public)")
+    }
+
+    /// Let the device's actual decoder decide what it can play. A network or
+    /// authorization error must not be presented as a transcoding restriction.
+    nonisolated static func isFormatFailure(_ error: Error?) -> Bool {
+        guard let error else { return false }
+        if let avError = error as? AVError {
+            switch avError.code {
+            case .fileFormatNotRecognized, .formatUnsupported, .decoderNotFound,
+                 .decodeFailed, .undecodableMediaData, .invalidSourceMedia,
+                 .fileFailedToParse, .failedToParse, .incompatibleAsset:
+                return true
+            default: break
+            }
+        }
+        return isFormatFailure((error as NSError).userInfo[NSUnderlyingErrorKey] as? Error)
     }
 
     /// Fetches the HTTP status code of the item's most recent logged error.
@@ -1615,7 +1656,7 @@ final class PlayerController {
             isPaused: !isPlaying,
             item: item,
             itemID: itemId,
-            mediaSourceID: item.mediaSourceID,
+            mediaSourceID: playingMediaSourceID,
             playMethod: .directPlay,
             playSessionID: playSessionId,
             playlistItemID: item.playlistItemID,
@@ -1630,7 +1671,7 @@ final class PlayerController {
             isFailed: failed,
             item: item,
             itemID: itemId,
-            mediaSourceID: item.mediaSourceID,
+            mediaSourceID: playingMediaSourceID,
             playSessionID: playSessionId,
             playlistItemID: item.playlistItemID,
             positionTicks: Ticks.ticks(fromSeconds: clock.currentTime)
