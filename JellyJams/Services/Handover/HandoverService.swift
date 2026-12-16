@@ -406,6 +406,7 @@ final class HandoverService {
         if client != nil {
             loadRememberedMonitor()
         } else {
+            endMonitoring()
             // A sign-out forgets the followed session with everything else
             // the account recorded.
             dropResume(clearMemory: true)
