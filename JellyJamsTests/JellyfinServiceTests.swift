@@ -373,6 +373,30 @@ final class JellyfinServiceTests: XCTestCase {
         XCTAssertEqual(queryValue(url, "maxHeight"), "320")
     }
 
+    /// The zoom asks for the server's original: no size means no dimension
+    /// caps on the request, while the fallback chain stays the same.
+    func testArtworkWithNoSizeRequestsTheUncappedOriginal() throws {
+        let track = BaseItemDto(
+            albumID: "album-id",
+            albumPrimaryImageTag: "album-tag",
+            id: "track-id",
+            imageTags: ["Primary": "track-tag"],
+            type: .audio
+        )
+
+        let url = try XCTUnwrap(makeClient().artworkURL(for: track))
+
+        XCTAssertTrue(url.path.contains("/Items/track-id/Images/Primary"), url.path)
+        XCTAssertEqual(queryValue(url, "tag"), "track-tag")
+        XCTAssertNil(queryValue(url, "maxWidth"))
+        XCTAssertNil(queryValue(url, "maxHeight"))
+
+        let album = BaseItemDto(id: "album-id", type: .musicAlbum)
+        let albumURL = try XCTUnwrap(makeClient().artworkURL(for: album))
+        XCTAssertNil(queryValue(albumURL, "maxWidth"))
+        XCTAssertNil(queryValue(albumURL, "maxHeight"))
+    }
+
     func testATrackWithoutItsOwnArtworkFallsBackToItsAlbum() throws {
         let track = BaseItemDto(
             albumID: "album-id",
