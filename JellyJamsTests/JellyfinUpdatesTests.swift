@@ -47,6 +47,9 @@ final class JellyfinUpdatesTests: XCTestCase {
     private var favourites: FavouriteStore!
     private var playlists: PlaylistStore!
     private var downloads: DownloadStore!
+    private var playerDownloads: DownloadStore!
+    private var player: PlayerController!
+    private var handover: HandoverService!
     private var updates: JellyfinUpdates!
 
     override func setUp() async throws {
@@ -86,6 +89,37 @@ final class JellyfinUpdatesTests: XCTestCase {
         playlists.configure(client: session.client)
         downloads = DownloadStore(directory: directory, session: URLSession(configuration: config))
         downloads.configure(client: session.client)
+        // The transport commands land on a real player through the handover
+        // applier, exactly as the app wires them. Its tracks are backed by
+        // playable files: an offline stream URL would fail asynchronously
+        // and pause the player mid-assertion. Only the download paths serve
+        // the WAV — the stores' own loads keep their recorded answers.
+        let wav = Self.silentWAV(seconds: 60)
+        let recordedHandler = URLProtocolStub.handler
+        URLProtocolStub.handler = { request in
+            guard request.url?.path.hasSuffix("/Download") == true else {
+                return try recordedHandler!(request)
+            }
+            return (try emptyResponse(for: request, statusCode: 200), wav)
+        }
+        playerDownloads = DownloadStore(
+            directory: directory.appending(path: "player"),
+            session: URLSession(configuration: config)
+        )
+        playerDownloads.configure(client: TestFixtures.stubbedClient(policy: UserMediaPolicy()))
+        playerDownloads.download(BaseItemDto(container: "wav", id: "a", name: "a", type: .audio))
+        playerDownloads.download(BaseItemDto(container: "wav", id: "b", name: "b", type: .audio))
+        let downloaded = await awaitEventually(timeout: 10) {
+            self.playerDownloads.isDownloaded(TestFixtures.item(id: "a"))
+                && self.playerDownloads.isDownloaded(TestFixtures.item(id: "b"))
+        }
+        URLProtocolStub.handler = recordedHandler
+        XCTAssertTrue(downloaded, "The playable files must land before the tests")
+        player = PlayerController()
+        player.configure(client: TestFixtures.stubbedClient(policy: UserMediaPolicy()))
+        player.configure(downloads: playerDownloads)
+        handover = HandoverService(router: PlaybackRouter(player: player))
+        handover.configure(player: player, downloads: DownloadStore(), preferences: PreferencesStore())
         startUpdates(retryInterval: .milliseconds(150))
         await expect { self.playlists.hasPlaylists }
     }
@@ -95,7 +129,8 @@ final class JellyfinUpdatesTests: XCTestCase {
         sources = []
         updates = JellyfinUpdates(
             session: session, cache: cache, favourites: favourites,
-            playlists: playlists, downloads: downloads, retryInterval: retryInterval
+            playlists: playlists, downloads: downloads, handover: handover,
+            retryInterval: retryInterval
         ) { [unowned self] _ in
             let source = TestEventSource()
             sources.append(source)
@@ -107,6 +142,11 @@ final class JellyfinUpdatesTests: XCTestCase {
     override func tearDown() async throws {
         updates?.configure(client: nil)
         updates = nil
+        player?.clearQueue()
+        player?.forgetEverything()
+        player = nil
+        handover = nil
+        playerDownloads = nil
         session = nil
         URLProtocolStub.handler = nil
         URLProtocolStub.responseDelay = nil
@@ -118,6 +158,23 @@ final class JellyfinUpdatesTests: XCTestCase {
     private func expect(_ condition: @MainActor () -> Bool, file: StaticString = #filePath, line: UInt = #line) async {
         let met = await awaitEventually { condition() }
         XCTAssertTrue(met, file: file, line: line)
+    }
+
+    /// A playable minute of silence, the same fixture the handover audio
+    /// tests use: real WAV bytes an AVPlayerItem accepts without a network.
+    private static func silentWAV(seconds: Int) -> Data {
+        let sampleRate = 8000
+        let dataSize = sampleRate * seconds * 2
+        var data = Data()
+        func append(_ text: String) { data.append(contentsOf: Array(text.utf8)) }
+        func appendLE32(_ value: UInt32) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
+        func appendLE16(_ value: UInt16) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
+        append("RIFF"); appendLE32(UInt32(36 + dataSize)); append("WAVE")
+        append("fmt "); appendLE32(16); appendLE16(1); appendLE16(1)
+        appendLE32(UInt32(sampleRate)); appendLE32(UInt32(sampleRate * 2)); appendLE16(2); appendLE16(16)
+        append("data"); appendLE32(UInt32(dataSize))
+        data.append(Data(count: dataSize))
+        return data
     }
 
     private func load(_ list: LibraryList, items: [BaseItemDto]) async -> PagedItems {
@@ -481,5 +538,59 @@ final class JellyfinUpdatesTests: XCTestCase {
         await expect { self.session.currentUser?.name == "Refreshed" && songs.loadKey() != loaded }
         XCTAssertEqual(songs.items.first?.id, "song")
         XCTAssertFalse(session.canDownload)
+    }
+
+    // MARK: - Remote transport
+
+    func testPlaystateCommandsDriveThePlayerLikeHandoverOnes() async throws {
+        source.connected()
+        player.play([TestFixtures.item(id: "a"), TestFixtures.item(id: "b")])
+        XCTAssertTrue(player.isPlaying)
+
+        try source.send(#"{"MessageType":"Playstate","Data":{"Command":"Pause"}}"#)
+        await expect { !self.player.isPlaying }
+
+        try source.send(#"{"MessageType":"Playstate","Data":{"Command":"Unpause"}}"#)
+        await expect { self.player.isPlaying }
+
+        try source.send(#"{"MessageType":"Playstate","Data":{"Command":"PlayPause"}}"#)
+        await expect { !self.player.isPlaying }
+
+        try source.send(#"{"MessageType":"Playstate","Data":{"Command":"NextTrack"}}"#)
+        await expect { self.player.currentIndex == 1 }
+
+        try source.send(#"{"MessageType":"Playstate","Data":{"Command":"PreviousTrack"}}"#)
+        await expect { self.player.currentIndex == 0 }
+    }
+
+    func testUnsupportedCommandsAndPlayMessagesLeavePlaybackAlone() async throws {
+        source.connected()
+        player.play([TestFixtures.item(id: "a"), TestFixtures.item(id: "b")])
+
+        try source.send(#"{"MessageType":"Playstate","Data":{"Command":"Stop"}}"#)
+        try source.send(#"{"MessageType":"Playstate","Data":{"Command":"Seek","SeekPositionTicks":100000000}}"#)
+        try source.send(#"{"MessageType":"Play","Data":{"PlayCommand":"PlayNow","ItemIds":["a","b"]}}"#)
+        // A supported command behind them proves the ignored ones were
+        // delivered and processed first.
+        try source.send(#"{"MessageType":"Playstate","Data":{"Command":"Pause"}}"#)
+        await expect { !self.player.isPlaying }
+
+        XCTAssertEqual(player.queue.count, 2)
+        XCTAssertEqual(player.currentIndex, 0)
+        XCTAssertLessThan(player.clock.currentTime, 5, "Seek must not move the position")
+    }
+
+    func testTransportCommandsAreDroppedAfterSignOut() async throws {
+        source.connected()
+        player.play([TestFixtures.item(id: "a"), TestFixtures.item(id: "b")])
+        XCTAssertTrue(player.isPlaying)
+
+        session.signOut()
+        updates.configure(client: nil)
+        XCTAssertTrue(source.disconnected)
+
+        try source.send(#"{"MessageType":"Playstate","Data":{"Command":"Pause"}}"#)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertTrue(player.isPlaying, "A retired socket must not command the player")
     }
 }
