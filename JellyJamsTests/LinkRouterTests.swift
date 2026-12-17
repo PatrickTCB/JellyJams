@@ -87,6 +87,38 @@ final class LinkRouterTests: XCTestCase {
         XCTAssertNil(router.pendingNavigation)
     }
 
+    /// The player's artwork and artist credit stage through ``navigate(to:)``
+    /// directly — the item is already in hand, so no server round trip and no
+    /// link to resolve. A song opens its album, as a song link does.
+    func testInAppNavigationOpensASongsAlbum() async throws {
+        let (router, _) = try await signedInRouter(items: [:])
+        let song = BaseItemDto(album: "Album One", albumID: "album-1", id: "song-1", name: "Song One", type: .audio)
+
+        router.navigate(to: song)
+
+        let pending = try XCTUnwrap(router.pendingNavigation)
+        XCTAssertEqual(pending.section, .albums)
+        XCTAssertEqual(pending.item.id, "album-1")
+        XCTAssertEqual(pending.item.itemType, .musicAlbum)
+        XCTAssertNil(router.errorMessage)
+    }
+
+    func testInAppNavigationOpensAnArtist() async throws {
+        let (router, _) = try await signedInRouter(items: [:])
+        let song = BaseItemDto(
+            artistItems: [NameIDPair(id: "artist-1", name: "Artist One")],
+            id: "song-1",
+            name: "Song One",
+            type: .audio
+        )
+
+        router.navigate(to: try XCTUnwrap(song.artistNavigationItem))
+
+        XCTAssertEqual(router.pendingNavigation?.section, .artists)
+        XCTAssertEqual(router.pendingNavigation?.item.id, "artist-1")
+        XCTAssertNil(router.errorMessage)
+    }
+
     // MARK: - Playback
 
     func testStartPlaybackPlaysTheAlbumFromItsFirstTrack() async throws {
