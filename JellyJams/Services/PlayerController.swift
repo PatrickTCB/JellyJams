@@ -165,6 +165,8 @@ final class PlayerController {
 
     private let player = AVPlayer()
     @ObservationIgnored private var client: JellyfinService?
+    @ObservationIgnored private var isServerUnavailable = false
+    @ObservationIgnored private var streamIsParked = false
     @ObservationIgnored private weak var downloads: DownloadStore?
     @ObservationIgnored private weak var preferences: PreferencesStore?
     /// Follow the preferences the player acts on as they change. Replaced on
@@ -342,6 +344,40 @@ final class PlayerController {
     func configure(client: JellyfinService?) {
         if client?.policy.isBrowseOnly == true { clearQueue() }
         self.client = client
+    }
+
+    /// Jellyfin announced an interruption. A local file can keep playing. If
+    /// the current stream has since been downloaded, move to that copy at the
+    /// same position. Otherwise park the listen until the user resumes it.
+    func setServerUnavailable(_ unavailable: Bool) {
+        guard unavailable != isServerUnavailable else { return }
+        isServerUnavailable = unavailable
+        if !unavailable {
+            if isPlaying && !hasActivePlayback { reportStart() }
+            return
+        }
+        guard let index = currentIndex, let item = currentItem,
+              let asset = player.currentItem?.asset as? AVURLAsset, !asset.url.isFileURL else { return }
+
+        let position = preciseCurrentTime()
+        if client?.policy.canDownload == true, let id = item.id, downloads?.localURL(forItemId: id) != nil {
+            startPlayback(at: index, resuming: isPlaybackRequested)
+            seek(to: position)
+            return
+        }
+        parkStream(at: position)
+    }
+
+    /// The server notice already explains the pause. Keep the track ready
+    /// for Play without presenting a second, speculative playback error.
+    private func parkStream(at position: Double) {
+        streamIsParked = true
+        clock.currentTime = position
+        hasActivePlayback = false
+        itemStatusObserver?.invalidate()
+        errorMessage = nil
+        pause()
+        player.replaceCurrentItem(with: nil)
     }
 
     func configure(downloads: DownloadStore?) {
@@ -653,6 +689,7 @@ final class PlayerController {
     }
 
     private func preciseCurrentTime() -> Double {
+        if streamIsParked { return clock.currentTime }
         let seconds = CMTimeGetSeconds(player.currentTime())
         return seconds.isFinite ? seconds : clock.currentTime
     }
@@ -840,8 +877,15 @@ final class PlayerController {
     private static let fallbackQueueLimit = 300
 
     func resume() {
-        guard client?.policy.isBrowseOnly != true, currentItem != nil,
-              let item = player.currentItem, item.status != .failed else { return }
+        guard client?.policy.isBrowseOnly != true, let currentItem else { return }
+        if streamIsParked, let index = currentIndex {
+            guard !isServerUnavailable || downloads?.isDownloaded(currentItem) == true else { return }
+            let position = clock.currentTime
+            startPlayback(at: index, reportingPreviousItem: false)
+            if player.currentItem != nil { seek(to: position) }
+            return
+        }
+        guard let item = player.currentItem, item.status != .failed else { return }
         startPlayer()
         isPlaying = true
         updateNowPlaying()
@@ -925,6 +969,7 @@ final class PlayerController {
 
     func clearQueue() {
         reportStopped()
+        streamIsParked = false
         queueGeneration = UUID()
         itemStatusObserver?.invalidate()
         itemStatusObserver = nil
@@ -1072,6 +1117,7 @@ final class PlayerController {
     /// one. Appended tracks keep their picked order and skip anything already
     /// queued, so alchemy echoing a song back cannot duplicate it.
     private func maybeExtendQueue() {
+        guard !isServerUnavailable else { return }
         guard let preferences, preferences.infiniteQueueEnabled else { return }
         guard queueGeneration != heldQueueGeneration else { return }
         guard let extender = queueExtender, extender.canExtend, let client else { return }
@@ -1121,10 +1167,17 @@ final class PlayerController {
         resuming: Bool = true
     ) {
         guard let client, !client.policy.isBrowseOnly, queue.indices.contains(index) else { return }
+        streamIsParked = false
         playbackLogger.debug("Loading queue index \(index) of \(self.queue.count)\(resuming ? " (playing)" : " (paused)")")
         let item = queue[index].item
         let nextPlaySessionId = UUID().uuidString
         let isDownloaded = client.policy.canDownload && downloads?.isDownloaded(item) == true
+        if isServerUnavailable && !isDownloaded {
+            currentIndex = index
+            clock.duration = item.runtimeSeconds ?? 0
+            parkStream(at: 0)
+            return
+        }
         let limit = isDownloaded ? nil : client.streamingBitrateLimit
         let streamURL: URL
         let mediaSourceID: String?
@@ -1219,7 +1272,7 @@ final class PlayerController {
         let interval = CMTime(seconds: 0.5, preferredTimescale: 600)
         timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self, !self.streamIsParked else { return }
                 self.clock.currentTime = time.seconds.isFinite ? time.seconds : 0
                 // The lock screen works out the time between updates itself,
                 // so it is only told again when something it can't
@@ -1636,7 +1689,7 @@ final class PlayerController {
             isPlaying: isPlaying,
             currentTime: clock.currentTime,
             duration: clock.duration,
-            artworkURL: currentItem.flatMap { client?.artworkURL(for: $0, size: 600) },
+            artworkURL: isServerUnavailable ? nil : currentItem.flatMap { client?.artworkURL(for: $0, size: 600) },
             localArtworkURL: currentItem.flatMap { downloads?.localArtworkURL(for: $0) },
             canGoNext: canGoNext,
             canGoPrevious: canGoPrevious,
@@ -1679,7 +1732,7 @@ final class PlayerController {
     }
 
     private func reportStart() {
-        guard let client, let info = playbackState() else { return }
+        guard !isServerUnavailable, let client, let info = playbackState() else { return }
         hasActivePlayback = true
         lastProgressReport = now()
         enqueuePlaybackReport("start") {
@@ -1688,7 +1741,7 @@ final class PlayerController {
     }
 
     private func reportProgress(force: Bool) {
-        guard hasActivePlayback, let client, let info = playbackState() else { return }
+        guard !isServerUnavailable, hasActivePlayback, let client, let info = playbackState() else { return }
         if !force && now().timeIntervalSince(lastProgressReport) < 5 { return }
         lastProgressReport = now()
         enqueuePlaybackReport("progress") {
@@ -1699,7 +1752,7 @@ final class PlayerController {
     private func reportStopped(failed: Bool = false) {
         guard hasActivePlayback else { return }
         hasActivePlayback = false
-        guard let client, let info = playbackStop(failed: failed) else { return }
+        guard !isServerUnavailable, let client, let info = playbackStop(failed: failed) else { return }
         enqueuePlaybackReport(failed ? "failed" : "stop") {
             try await client.reportPlaybackStopped(info)
         }
