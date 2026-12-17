@@ -376,4 +376,28 @@ final class PreferencesStoreTests: XCTestCase {
 
         XCTAssertEqual(store.handoverDeviceName, "")
     }
+
+    /// Off before anyone has chosen: handing control to every account on
+    /// the network is a choice, not a fresh install's assumption.
+    func testNetworkControlIsOffBeforeTheUserHasChosen() {
+        XCTAssertFalse(PreferencesStore(defaults: defaults).allowsNetworkControl)
+    }
+
+    func testTurningNetworkControlOnSurvivesRelaunch() {
+        PreferencesStore(defaults: defaults).allowsNetworkControl = true
+
+        XCTAssertTrue(PreferencesStore(defaults: defaults).allowsNetworkControl)
+        XCTAssertEqual(defaults.object(forKey: "allowsNetworkControl") as? Bool, true)
+    }
+
+    /// The sign-out reset closes control again: a new account on this device
+    /// starts with its own choice, not the last listener's openness.
+    func testForgettingEverythingTurnsNetworkControlOff() {
+        let store = PreferencesStore(defaults: defaults)
+        store.allowsNetworkControl = true
+
+        store.forgetEverything()
+
+        XCTAssertFalse(store.allowsNetworkControl)
+    }
 }

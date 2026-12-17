@@ -366,4 +366,228 @@ final class HandoverControlTests: XCTestCase {
         let command = await recorder.commands.first
         XCTAssertEqual(command?.action, .toggleInfiniteQueue)
     }
+
+    // MARK: - Open network control
+
+    /// A source playing locally with its API up, on its own preferences
+    /// suite so the open flag never leaks onward.
+    private func makeAdvertisingSource(open: Bool) async throws -> (PlayerController, HandoverService, UInt16) {
+        let preferences = makePreferences(registered: false)
+        preferences.allowsNetworkControl = open
+        let player = PlayerController()
+        player.configure(client: TestFixtures.offlineClient())
+        player.play([TestFixtures.item(id: "a")])
+        let handover = makeHandover(player: player, client: TestFixtures.offlineClient(), preferences: preferences)
+        let up = await awaitEventually { handover.server?.port != nil }
+        XCTAssertTrue(up, "The source must advertise with a local listen")
+        let port = try XCTUnwrap(handover.server?.port)
+        return (player, handover, port)
+    }
+
+    /// An unauthenticated request, the way a peer that presents no credential
+    /// asks: plain URLSession, no Authorization header.
+    private func unauthenticatedRequest(path: String, port: UInt16, method: String = "GET", body: Data? = nil) -> URLRequest {
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)\(path)")!)
+        request.httpMethod = method
+        request.timeoutInterval = 5
+        if let body {
+            request.httpBody = body
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        return request
+    }
+
+    /// The feature itself: with control opened to the network, reading the
+    /// session and applying commands ask for no credential at all.
+    func testOpenSourceServesSessionAndControlWithoutCredentials() async throws {
+        let (player, handover, port) = try await makeAdvertisingSource(open: true)
+        defer { handover.endMonitoring() }
+
+        let (data, sessionResponse) = try await URLSession.shared.data(for: unauthenticatedRequest(path: "/session", port: port))
+        XCTAssertEqual((sessionResponse as? HTTPURLResponse)?.statusCode, 200)
+        let snapshot = try JSONDecoder().decode(HandoverSnapshot.self, from: data)
+        XCTAssertEqual(snapshot.queue.compactMap(\.itemId), ["a"])
+
+        let pause = try JSONEncoder().encode(HandoverControl(action: .pause))
+        let (_, controlResponse) = try await URLSession.shared.data(
+            for: unauthenticatedRequest(path: "/control", port: port, method: "POST", body: pause)
+        )
+        XCTAssertEqual((controlResponse as? HTTPURLResponse)?.statusCode, 204)
+        XCTAssertFalse(player.isPlaying, "The unauthenticated command still drives the player")
+    }
+
+    /// While the flag is off, nothing is relaxed: an unauthenticated peer is
+    /// refused on both routes, exactly as before.
+    func testClosedSourceRefusesUnauthenticatedSessionAndControl() async throws {
+        let (_, handover, port) = try await makeAdvertisingSource(open: false)
+        defer { handover.endMonitoring() }
+
+        let (_, sessionResponse) = try await URLSession.shared.data(for: unauthenticatedRequest(path: "/session", port: port))
+        XCTAssertEqual((sessionResponse as? HTTPURLResponse)?.statusCode, 401)
+
+        let pause = try JSONEncoder().encode(HandoverControl(action: .pause))
+        let (_, controlResponse) = try await URLSession.shared.data(
+            for: unauthenticatedRequest(path: "/control", port: port, method: "POST", body: pause)
+        )
+        XCTAssertEqual((controlResponse as? HTTPURLResponse)?.statusCode, 401)
+    }
+
+    /// The handover is never opened: `/takeover` moves the listen to the
+    /// asking device, so it keeps the same-user check even while session and
+    /// control answer anyone — no credential, another account's credential,
+    /// and this account's credential, in turn.
+    func testOpenSourceStillLimitsTakeoverToTheSameUser() async throws {
+        // The verifying server is a real loopback socket: the token probe
+        // builds its own loading system, so a URLProtocol stub would not
+        // reach it.
+        let (verifier, verifierPort, answer) = try await startVerifier()
+        defer { verifier.cancel() }
+        let client = JellyfinService(
+            baseURL: URL(string: "http://127.0.0.1:\(verifierPort)")!,
+            deviceInfo: TestFixtures.deviceInfo,
+            credentials: ServerCredentials(userId: "user-id", token: "token")
+        )
+        let preferences = makePreferences(registered: false)
+        preferences.allowsNetworkControl = true
+        let player = PlayerController()
+        player.configure(client: TestFixtures.offlineClient())
+        player.play([TestFixtures.item(id: "a")])
+        let handover = makeHandover(player: player, client: client, preferences: preferences)
+        let up = await awaitEventually { handover.server?.port != nil }
+        XCTAssertTrue(up)
+        let port = try XCTUnwrap(handover.server?.port)
+        let endpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!)
+        defer { handover.endMonitoring() }
+
+        // No credential at all: refused.
+        let (_, anonymous) = try await URLSession.shared.data(
+            for: unauthenticatedRequest(path: "/takeover", port: port, method: "POST")
+        )
+        XCTAssertEqual((anonymous as? HTTPURLResponse)?.statusCode, 401)
+
+        // Another account's token, verified by the server as that account:
+        // refused even though the source is open.
+        answer.userId = "other-user"
+        let foreign = try await HandoverHTTPClient.post(endpoint: endpoint, path: "/takeover", token: "other-token")
+        XCTAssertEqual(foreign.status, 401)
+
+        // This account's own token: the handover lands as always.
+        answer.userId = "user-id"
+        let own = try await HandoverHTTPClient.post(endpoint: endpoint, path: "/takeover", token: "my-token")
+        XCTAssertEqual(own.status, 200)
+        let snapshot = try JSONDecoder().decode(HandoverSnapshot.self, from: own.body)
+        XCTAssertEqual(snapshot.queue.compactMap(\.itemId), ["a"])
+    }
+
+    /// The account a loopback verifier answers `/Users/Me` as, switchable
+    /// between requests; lock-protected because the listener's queue reads
+    /// it while the test writes it.
+    private final class VerifierAnswer: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = "user-id"
+        var userId: String {
+            get { lock.lock(); defer { lock.unlock() }; return value }
+            set { lock.lock(); value = newValue; lock.unlock() }
+        }
+    }
+
+    /// A loopback stand-in for the verifying Jellyfin server: `GET /Users/Me`
+    /// answers as whichever account the answer holds, everything else `{}`.
+    private func startVerifier() async throws -> (NWListener, UInt16, VerifierAnswer) {
+        let answer = VerifierAnswer()
+        let listener = try NWListener(using: .tcp)
+        let ready = XCTestExpectation(description: "verifier ready")
+        listener.stateUpdateHandler = { state in
+            if state == .ready { ready.fulfill() }
+        }
+        listener.newConnectionHandler = { connection in
+            let queue = DispatchQueue(label: "handover.tests.verifier.conn")
+            final class Buffer: @unchecked Sendable { var data = Data() }
+            let buffer = Buffer()
+            connection.start(queue: queue)
+            func receive() {
+                connection.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { data, _, isComplete, error in
+                    queue.async {
+                        if let data { buffer.data.append(data) }
+                        let text = String(decoding: buffer.data, as: UTF8.self)
+                        if text.contains("\r\n\r\n") {
+                            let body = text.contains("/Users/Me") ? #"{"Id":"\#(answer.userId)"}"# : "{}"
+                            let response = Data("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)".utf8)
+                            connection.send(content: response, completion: .contentProcessed { _ in
+                                connection.cancel()
+                            })
+                        } else if isComplete || error != nil {
+                            connection.cancel()
+                        } else {
+                            receive()
+                        }
+                    }
+                }
+            }
+            receive()
+        }
+        listener.start(queue: .global())
+        await fulfillment(of: [ready], timeout: 5)
+        return (listener, listener.port!.rawValue, answer)
+    }
+
+    /// "Move playback session here" is same-user only: following another
+    /// account's open device offers no move, and asking for one anyway sends
+    /// nothing — the button the player hides has no behaviour behind it.
+    func testMovingHereIsUnavailableForAnotherUsersDevice() async throws {
+        actor PathRecorder {
+            var paths: [String] = []
+            func record(_ path: String) { paths.append(path) }
+        }
+        let recorder = PathRecorder()
+        let snapshot = TestFixtures.handoverSnapshot(queueIDs: ["a"])
+        let source = HandoverHTTPServer { request in
+            await recorder.record(request.path)
+            if request.path == "/session", let data = try? JSONEncoder().encode(snapshot) {
+                return .json(data)
+            }
+            return .notFound
+        }
+        let port = try await source.start()
+        defer { source.stop() }
+
+        let player = PlayerController()
+        player.configure(client: TestFixtures.offlineClient())
+        let handover = makeHandover(player: player, client: TestFixtures.offlineClient())
+        let foreign = HandoverDevice(
+            id: "source-1",
+            name: "Someone Else's iPhone",
+            deviceClass: "iphone",
+            userFingerprint: HandoverIdentity.userFingerprint(userId: "another-user"),
+            sessionId: "listen-1",
+            endpoint: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!),
+            lastActive: Date()
+        )
+        handover.publish(discovered: [foreign])
+        handover.select(foreign)
+        XCTAssertNotNil(handover.monitor, "Following an open device is allowed")
+        XCTAssertFalse(handover.canMovePlaybackHere)
+
+        handover.movePlaybackHere()
+        try await Task.sleep(for: .milliseconds(300))
+        let paths = await recorder.paths
+        XCTAssertFalse(paths.contains("/takeover"), "A refused move must not reach the source")
+
+        // The same account's device offers the move as always.
+        let own = HandoverDevice(
+            id: "source-2",
+            name: "My iPhone",
+            deviceClass: "iphone",
+            userFingerprint: HandoverIdentity.userFingerprint(userId: "user-id"),
+            sessionId: "listen-2",
+            endpoint: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!),
+            lastActive: Date()
+        )
+        handover.publish(discovered: [foreign, own])
+        handover.select(own)
+        XCTAssertTrue(handover.canMovePlaybackHere)
+
+        handover.endMonitoring()
+        XCTAssertFalse(handover.canMovePlaybackHere, "No monitor, no move")
+    }
 }

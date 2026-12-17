@@ -4,26 +4,38 @@ import XCTest
 
 @MainActor
 final class HandoverIdentityTests: XCTestCase {
-    func testFingerprintIsStableForTheSameAccountAndServer() {
-        let first = HandoverIdentity.fingerprint(userId: "user-1", serverId: "server-1")
-        let second = HandoverIdentity.fingerprint(userId: "user-1", serverId: "server-1")
-        XCTAssertEqual(first, second)
-        XCTAssertEqual(first.count, 32)
-        XCTAssertTrue(first.allSatisfy { $0.isHexDigit })
+    func testFingerprintsAreStableMD5HexDigests() {
+        let fps = HandoverIdentity.serverFingerprint(serverId: "server-1")
+        let fpu = HandoverIdentity.userFingerprint(userId: "user-1")
+        XCTAssertEqual(fps, HandoverIdentity.serverFingerprint(serverId: "server-1"))
+        XCTAssertEqual(fpu, HandoverIdentity.userFingerprint(userId: "user-1"))
+        for digest in [fps, fpu] {
+            XCTAssertEqual(digest.count, 32)
+            XCTAssertTrue(digest.allSatisfy { $0.isHexDigit })
+        }
     }
 
-    func testFingerprintSeparatesUsersAndServers() {
-        let base = HandoverIdentity.fingerprint(userId: "user-1", serverId: "server-1")
-        XCTAssertNotEqual(base, HandoverIdentity.fingerprint(userId: "user-2", serverId: "server-1"))
-        XCTAssertNotEqual(base, HandoverIdentity.fingerprint(userId: "user-1", serverId: "server-2"))
+    func testServerFingerprintSeparatesServers() {
+        let base = HandoverIdentity.serverFingerprint(serverId: "server-1")
+        XCTAssertNotEqual(base, HandoverIdentity.serverFingerprint(serverId: "server-2"))
     }
 
-    /// A separator sits between user id and server id so boundary shifts
-    /// (`"ab"+"c"` vs `"a"+"bc"`) cannot collide.
-    func testFingerprintSeparatesUserAndServerBoundaries() {
+    func testUserFingerprintSeparatesUsers() {
+        let base = HandoverIdentity.userFingerprint(userId: "user-1")
+        XCTAssertNotEqual(base, HandoverIdentity.userFingerprint(userId: "user-2"))
+    }
+
+    /// The two scopes are independent: the same string hashes to the same
+    /// digest either way (each is a plain MD5 of its own id), and a user id
+    /// never stands in for a server id.
+    func testTheTwoFingerprintsAreIndependentScopes() {
+        XCTAssertEqual(
+            HandoverIdentity.serverFingerprint(serverId: "same-id"),
+            HandoverIdentity.userFingerprint(userId: "same-id")
+        )
         XCTAssertNotEqual(
-            HandoverIdentity.fingerprint(userId: "ab", serverId: "c"),
-            HandoverIdentity.fingerprint(userId: "a", serverId: "bc")
+            HandoverIdentity.serverFingerprint(serverId: "server-1"),
+            HandoverIdentity.userFingerprint(userId: "user-1")
         )
     }
 

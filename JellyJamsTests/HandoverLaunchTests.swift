@@ -14,9 +14,26 @@ final class HandoverLaunchTests: XCTestCase {
         HandoverKeys.configured = TestFixtures.handoverAuthKey
     }
 
+    /// Names of the `UserDefaults` suites the open-flag tests create,
+    /// removed on the way out so a flipped preference never leaks onward.
+    private var defaultsSuites: [String] = []
+
     override func tearDown() {
         HandoverKeys.configured = nil
+        for suite in defaultsSuites {
+            UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
+        }
+        defaultsSuites = []
         super.tearDown()
+    }
+
+    /// A preferences store on its own suite, with the open flag already set.
+    private func makePreferences(open: Bool) -> PreferencesStore {
+        let suite = "HandoverLaunchTests.\(UUID().uuidString)"
+        defaultsSuites.append(suite)
+        let store = PreferencesStore(defaults: UserDefaults(suiteName: suite)!)
+        store.allowsNetworkControl = open
+        return store
     }
 
     func testSignedInWiringStartsBrowseAndAdvertise() async throws {
@@ -197,5 +214,121 @@ final class HandoverLaunchTests: XCTestCase {
         handover.endMonitoring()
         observer.endMonitoring()
         try await Task.sleep(for: .milliseconds(200))
+    }
+
+    // MARK: - Open network control
+
+    private func user(id: String, serverId: String = "server-id") -> SessionStore.StoredUser {
+        SessionStore.StoredUser(
+            id: id,
+            name: "Tester",
+            serverURL: URL(string: "http://127.0.0.1:9")!,
+            serverName: nil,
+            serverId: serverId
+        )
+    }
+
+    /// A source playing locally and an observer browsing for it: two installs
+    /// in one process, signed in as the given accounts, the source's open flag
+    /// already set. The preferences store comes back so a test can flip the
+    /// flag while the advertisement is live.
+    private func makeSourceAndObserver(
+        sourceUser: SessionStore.StoredUser,
+        observerUser: SessionStore.StoredUser,
+        sourceOpen: Bool
+    ) -> (PlayerController, HandoverService, HandoverService, PreferencesStore) {
+        let preferences = makePreferences(open: sourceOpen)
+        let player = PlayerController()
+        let handover = HandoverService(router: PlaybackRouter(player: player))
+        handover.configure(player: player, downloads: DownloadStore(), preferences: preferences)
+        player.configure(client: TestFixtures.offlineClient())
+        handover.configure(client: TestFixtures.offlineClient(), user: sourceUser, deviceInfo: TestFixtures.deviceInfo)
+        player.play([TestFixtures.item(id: "a")])
+
+        let observerPlayer = PlayerController()
+        let observer = HandoverService(router: PlaybackRouter(player: observerPlayer))
+        observer.configure(player: observerPlayer, downloads: DownloadStore(), preferences: makePreferences(open: false))
+        var observerInfo = TestFixtures.deviceInfo
+        observerInfo.deviceId = "observer-device"
+        observer.configure(client: TestFixtures.offlineClient(), user: observerUser, deviceInfo: observerInfo)
+        observer.isForeground = true
+        observer.requestBrowsing()
+        return (player, handover, observer, preferences)
+    }
+
+    private func standDown(_ player: PlayerController, _ handover: HandoverService, _ observer: HandoverService) async {
+        handover.isForeground = false
+        observer.isForeground = false
+        player.clearQueue()
+        handover.endMonitoring()
+        observer.endMonitoring()
+        try? await Task.sleep(for: .milliseconds(200))
+    }
+
+    /// The feature's discovery half: a device that has opened control to the
+    /// network is visible to every user on the same server — and carries the
+    /// source account's `fpu`, so the controller knows the session is not its
+    /// own to hand over.
+    func testOpenDeviceIsDiscoveredByAnotherUser() async throws {
+        let (player, handover, observer, preferences) = makeSourceAndObserver(
+            sourceUser: user(id: "user-id"),
+            observerUser: user(id: "other-user"),
+            sourceOpen: true
+        )
+        // The service holds its preferences weakly: the flag must stay alive
+        // for the whole test, or the TXT falls back to closed.
+        defer { withExtendedLifetime(preferences) {} }
+
+        let found = await awaitEventually(timeout: 10) {
+            observer.discoveredDevices.contains { $0.id == TestFixtures.deviceInfo.deviceId }
+        }
+        XCTAssertTrue(found, "An open device must be visible to every user on the same server")
+        let device = observer.discoveredDevices.first { $0.id == TestFixtures.deviceInfo.deviceId }
+        XCTAssertEqual(device?.userFingerprint, HandoverIdentity.userFingerprint(userId: "user-id"))
+
+        await standDown(player, handover, observer)
+    }
+
+    /// A closed device belongs to its own account only — and flipping the
+    /// flag refreshes the live advertisement, no restart needed.
+    func testClosedDeviceIsInvisibleToAnotherUserUntilOpened() async throws {
+        let (player, handover, observer, preferences) = makeSourceAndObserver(
+            sourceUser: user(id: "user-id"),
+            observerUser: user(id: "other-user"),
+            sourceOpen: false
+        )
+
+        try await Task.sleep(for: .seconds(4))
+        XCTAssertFalse(
+            observer.discoveredDevices.contains { $0.id == TestFixtures.deviceInfo.deviceId },
+            "A closed device must not surface for another account"
+        )
+
+        preferences.allowsNetworkControl = true
+        let found = await awaitEventually(timeout: 10) {
+            observer.discoveredDevices.contains { $0.id == TestFixtures.deviceInfo.deviceId }
+        }
+        XCTAssertTrue(found, "Flipping the flag must update the TXT without dropping the listener")
+
+        await standDown(player, handover, observer)
+    }
+
+    /// Open control never crosses servers: the `fps` scope holds even when
+    /// the source has opened itself to everyone.
+    func testOpenDeviceIsInvisibleToAnotherServer() async throws {
+        let (player, handover, observer, preferences) = makeSourceAndObserver(
+            sourceUser: user(id: "user-id"),
+            observerUser: user(id: "user-id", serverId: "other-server"),
+            sourceOpen: true
+        )
+        defer { withExtendedLifetime(preferences) {} }
+
+        try await Task.sleep(for: .seconds(4))
+        XCTAssertFalse(
+            observer.discoveredDevices.contains { $0.id == TestFixtures.deviceInfo.deviceId },
+            "An open device is still only for its own server's users"
+        )
+
+        await standDown(player, handover, observer)
     }
 }

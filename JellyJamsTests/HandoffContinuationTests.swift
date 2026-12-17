@@ -28,7 +28,7 @@ final class HandoffContinuationTests: XCTestCase {
     func testPayloadRoundTripsAlongsideTheAnchor() {
         let activity = makeActivity()
         let target = TestFixtures.item(id: "album-1", type: .musicAlbum)
-        let payload = PlaybackHandoff.HandoverPayload(fingerprint: "fp-123", instance: "instance-abc")
+        let payload = PlaybackHandoff.HandoverPayload(serverFingerprint: "fps-123", userFingerprint: "fpu-123", instance: "instance-abc")
 
         PlaybackHandoff.configure(activity, target: target, handover: payload)
 
@@ -47,7 +47,7 @@ final class HandoffContinuationTests: XCTestCase {
 
     func testPayloadWithoutAnchor() {
         let activity = makeActivity()
-        let payload = PlaybackHandoff.HandoverPayload(fingerprint: "fp", instance: "inst")
+        let payload = PlaybackHandoff.HandoverPayload(serverFingerprint: "fps", userFingerprint: "fpu", instance: "inst")
         PlaybackHandoff.configure(activity, target: nil, handover: payload)
         XCTAssertEqual(PlaybackHandoff.handoverPayload(from: activity), payload)
         XCTAssertNil(activity.userInfo?["itemID"] as? String)
@@ -55,9 +55,14 @@ final class HandoffContinuationTests: XCTestCase {
 
     func testMalformedPayloadIsNil() {
         let activity = makeActivity()
-        activity.userInfo = ["handoverFingerprint": "fp"]  // missing instance
+        activity.userInfo = ["handoverServerFingerprint": "fps", "handoverUserFingerprint": "fpu"]  // missing instance
         XCTAssertNil(PlaybackHandoff.handoverPayload(from: activity))
-        activity.userInfo = ["handoverFingerprint": "", "handoverInstance": "inst"]
+        activity.userInfo = ["handoverServerFingerprint": "", "handoverUserFingerprint": "fpu", "handoverInstance": "inst"]
+        XCTAssertNil(PlaybackHandoff.handoverPayload(from: activity))
+        activity.userInfo = ["handoverServerFingerprint": "fps", "handoverUserFingerprint": "", "handoverInstance": "inst"]
+        XCTAssertNil(PlaybackHandoff.handoverPayload(from: activity))
+        // A single-fingerprint build's activity carries no takeover identity.
+        activity.userInfo = ["handoverFingerprint": "fp", "handoverInstance": "inst"]
         XCTAssertNil(PlaybackHandoff.handoverPayload(from: activity))
     }
 
@@ -80,7 +85,41 @@ final class HandoffContinuationTests: XCTestCase {
             deviceInfo: TestFixtures.deviceInfo
         )
 
-        let foreign = PlaybackHandoff.HandoverPayload(fingerprint: "someone-elses-fingerprint", instance: "their-device")
+        let foreign = PlaybackHandoff.HandoverPayload(
+            serverFingerprint: HandoverIdentity.serverFingerprint(serverId: "server-id"),
+            userFingerprint: "someone-elses-fingerprint",
+            instance: "their-device"
+        )
+        let moved = await handover.continueHandoff(foreign)
+        XCTAssertFalse(moved)
+        XCTAssertTrue(player.queue.isEmpty)
+    }
+
+    /// The open-to-network setting loosens control, never the handover: a
+    /// continuation from another account on the same server is still refused.
+    func testContinueHandoffRejectsADifferentAccountEvenWhenOpen() async throws {
+        let player = PlayerController()
+        let handover = HandoverService(router: PlaybackRouter(player: player))
+        let preferences = PreferencesStore()
+        preferences.allowsNetworkControl = true
+        handover.configure(player: player, downloads: DownloadStore(), preferences: preferences)
+        handover.configure(
+            client: TestFixtures.offlineClient(),
+            user: SessionStore.StoredUser(
+                id: "user-id",
+                name: "Tester",
+                serverURL: URL(string: "http://127.0.0.1:9")!,
+                serverName: nil,
+                serverId: "server-id"
+            ),
+            deviceInfo: TestFixtures.deviceInfo
+        )
+
+        let foreign = PlaybackHandoff.HandoverPayload(
+            serverFingerprint: HandoverIdentity.serverFingerprint(serverId: "server-id"),
+            userFingerprint: HandoverIdentity.userFingerprint(userId: "another-user"),
+            instance: "their-device"
+        )
         let moved = await handover.continueHandoff(foreign)
         XCTAssertFalse(moved)
         XCTAssertTrue(player.queue.isEmpty)
@@ -94,7 +133,7 @@ final class HandoffContinuationTests: XCTestCase {
         let handover = HandoverService(router: PlaybackRouter(player: player))
         handover.configure(player: player, downloads: DownloadStore(), preferences: PreferencesStore())
 
-        let payload = PlaybackHandoff.HandoverPayload(fingerprint: "fp-123", instance: "instance-abc")
+        let payload = PlaybackHandoff.HandoverPayload(serverFingerprint: "fps-123", userFingerprint: "fpu-123", instance: "instance-abc")
         handover.receiveHandoff(payload)
 
         XCTAssertTrue(handover.isAwaitingHandoff)
@@ -116,7 +155,8 @@ final class HandoffContinuationTests: XCTestCase {
             serverId: "server-id"
         )
         let payload = PlaybackHandoff.HandoverPayload(
-            fingerprint: HandoverIdentity.fingerprint(userId: user.id, serverId: user.serverId),
+            serverFingerprint: HandoverIdentity.serverFingerprint(serverId: user.serverId),
+            userFingerprint: HandoverIdentity.userFingerprint(userId: user.id),
             instance: "source-1"
         )
 
@@ -166,7 +206,8 @@ final class HandoffContinuationTests: XCTestCase {
 
         // The tap lands first, the session restore after.
         let payload = PlaybackHandoff.HandoverPayload(
-            fingerprint: HandoverIdentity.fingerprint(userId: user.id, serverId: user.serverId),
+            serverFingerprint: HandoverIdentity.serverFingerprint(serverId: user.serverId),
+            userFingerprint: HandoverIdentity.userFingerprint(userId: user.id),
             instance: "source-1"
         )
         handover.receiveHandoff(payload)
@@ -244,7 +285,8 @@ final class HandoffContinuationTests: XCTestCase {
         )])
 
         let moved = await handover.continueHandoff(PlaybackHandoff.HandoverPayload(
-            fingerprint: HandoverIdentity.fingerprint(userId: user.id, serverId: user.serverId),
+            serverFingerprint: HandoverIdentity.serverFingerprint(serverId: user.serverId),
+            userFingerprint: HandoverIdentity.userFingerprint(userId: user.id),
             instance: "source-1"
         ))
 

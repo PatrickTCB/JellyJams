@@ -95,9 +95,12 @@ enum TestFixtures {
     /// A discovered device as a browse hands one over. The endpoint is a
     /// closed local port, so a monitor's polls fail at once and harmlessly —
     /// the follow rules run their reconciliation without needing a LAN.
+    /// The user fingerprint defaults to the suites' signed-in account, so
+    /// the same-user handover is offered unless a test names another user.
     static func handoverDevice(
         id: String = "source-1",
         name: String = "Test iPhone",
+        userFingerprint: String? = HandoverIdentity.userFingerprint(userId: "user-id"),
         sessionId: String? = nil,
         lastActive: Date = Date()
     ) -> HandoverDevice {
@@ -105,6 +108,7 @@ enum TestFixtures {
             id: id,
             name: name,
             deviceClass: "iphone",
+            userFingerprint: userFingerprint,
             sessionId: sessionId,
             endpoint: .hostPort(host: "127.0.0.1", port: 9),
             lastActive: lastActive

@@ -350,6 +350,7 @@ final class PlayerControllerHandoverTests: XCTestCase {
             id: "source-instance",
             name: "Source",
             deviceClass: "macbook",
+            userFingerprint: HandoverIdentity.userFingerprint(userId: user.id),
             endpoint: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: try XCTUnwrap(sourceHandover.server?.port))!),
             lastActive: Date()
         )
@@ -383,6 +384,7 @@ final class PlayerControllerHandoverTests: XCTestCase {
             id: "destination-instance",
             name: "Destination",
             deviceClass: "iphone",
+            userFingerprint: HandoverIdentity.userFingerprint(userId: user.id),
             endpoint: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: try XCTUnwrap(destinationHandover.server?.port))!),
             lastActive: Date()
         )

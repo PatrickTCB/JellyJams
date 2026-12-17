@@ -19,8 +19,11 @@ final class HandoverResumeTests: XCTestCase {
         serverName: nil,
         serverId: "server-id"
     )
-    private var fingerprint: String {
-        HandoverIdentity.fingerprint(userId: user.id, serverId: user.serverId)
+    private var serverFingerprint: String {
+        HandoverIdentity.serverFingerprint(serverId: user.serverId)
+    }
+    private var userFingerprint: String {
+        HandoverIdentity.userFingerprint(userId: user.id)
     }
 
     override func setUp() {
@@ -79,7 +82,12 @@ final class HandoverResumeTests: XCTestCase {
         handover.publish(discovered: [device])
         handover.select(device)
 
-        let expected = RememberedMonitor(fingerprint: fingerprint, instanceId: "source-1", listenId: "listen-1")
+        let expected = RememberedMonitor(
+            serverFingerprint: serverFingerprint,
+            userFingerprint: userFingerprint,
+            instanceId: "source-1",
+            listenId: "listen-1"
+        )
         XCTAssertEqual(handover.rememberedMonitor, expected)
         let data = try XCTUnwrap(defaults.data(forKey: "jellyjams.handoverMonitor"))
         XCTAssertEqual(try JSONDecoder().decode(RememberedMonitor.self, from: data), expected)
@@ -259,7 +267,12 @@ final class HandoverResumeTests: XCTestCase {
     }
 
     func testAnotherAccountsMemoryIsDroppedAtWiring() throws {
-        let record = RememberedMonitor(fingerprint: "another-account", instanceId: "source-1", listenId: "listen-1")
+        let record = RememberedMonitor(
+            serverFingerprint: serverFingerprint,
+            userFingerprint: "another-account",
+            instanceId: "source-1",
+            listenId: "listen-1"
+        )
         defaults.set(try JSONEncoder().encode(record), forKey: "jellyjams.handoverMonitor")
 
         let (_, _, relaunched) = makeRelaunchedHandover()
@@ -267,6 +280,24 @@ final class HandoverResumeTests: XCTestCase {
 
         relaunched.publish(discovered: [TestFixtures.handoverDevice(id: "source-1", sessionId: "listen-1")])
         XCTAssertNil(relaunched.monitor, "Another account's session is never resumed")
+    }
+
+    /// The server half of the memory's scope: a session remembered on
+    /// another Jellyfin instance is dropped just like another account's.
+    func testAnotherServersMemoryIsDroppedAtWiring() throws {
+        let record = RememberedMonitor(
+            serverFingerprint: "another-server",
+            userFingerprint: userFingerprint,
+            instanceId: "source-1",
+            listenId: "listen-1"
+        )
+        defaults.set(try JSONEncoder().encode(record), forKey: "jellyjams.handoverMonitor")
+
+        let (_, _, relaunched) = makeRelaunchedHandover()
+        XCTAssertNil(relaunched.rememberedMonitor)
+
+        relaunched.publish(discovered: [TestFixtures.handoverDevice(id: "source-1", sessionId: "listen-1")])
+        XCTAssertNil(relaunched.monitor, "Another server's session is never resumed")
     }
 
     /// An explicit pick while a resume is still in flight supersedes it:
@@ -395,6 +426,7 @@ final class HandoverResumeTests: XCTestCase {
             id: "source-1",
             name: "Test iPhone",
             deviceClass: "iphone",
+            userFingerprint: userFingerprint,
             sessionId: listen.uuidString,
             endpoint: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!),
             lastActive: Date()
@@ -454,6 +486,7 @@ final class HandoverResumeTests: XCTestCase {
             id: "source-1",
             name: "Test iPhone",
             deviceClass: "iphone",
+            userFingerprint: userFingerprint,
             sessionId: listen.uuidString,
             endpoint: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!),
             lastActive: Date()
