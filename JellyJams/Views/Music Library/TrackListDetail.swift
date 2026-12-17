@@ -19,6 +19,7 @@ struct TrackListDetail: View {
     var downloaded = false
     
     @Environment(SessionStore.self) private var session
+    @Environment(LibraryCache.self) private var cache
     @Environment(LibraryNavigator.self) private var navigator
     @Environment(DownloadStore.self) private var downloads
     @Environment(PlaybackRouter.self) private var playbackRouter
@@ -218,7 +219,7 @@ struct TrackListDetail: View {
         // On the list, not the toolbar button: Remove leaves with the
         // selection it just emptied.
         .sensoryFeedback(.success, trigger: removePresses)
-        .task(id: headerItem.id) { await reload() }
+        .task(id: cache.loadKey(headerItem.id)) { await reload() }
         .refreshableWhenAvailable(!downloaded) { await reload() }
         .refreshToolbarItem(isAvailable: showsRefreshToolbarItem) { await reload() }
     }

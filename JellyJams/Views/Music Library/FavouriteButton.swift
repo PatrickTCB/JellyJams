@@ -13,11 +13,15 @@ struct FavouriteButton: View {
     #endif
 
     @Environment(FavouriteStore.self) private var favourites
+    @State private var presses = 0
 
     private var isFavourite: Bool { favourites.isFavourite(item) }
 
     var body: some View {
-        Button { favourites.toggle(item) } label: {
+        Button {
+            favourites.toggle(item)
+            presses += 1
+        } label: {
             Image(systemName: isFavourite ? "heart.fill" : "heart")
                 .font(size)
                 .foregroundStyle(isFavourite ? .accentColor : Color.secondary)
@@ -31,7 +35,7 @@ struct FavouriteButton: View {
         .disabled(favourites.isBusy(item))
         .help(isFavourite ? "Remove from Favourites" : "Add to Favourites")
         .accessibilityLabel(isFavourite ? "Remove from Favourites" : "Add to Favourites")
-        .sensoryFeedback(trigger: isFavourite) { _, isFavourite in
+        .sensoryFeedback(trigger: presses) { _, _ in
             isFavourite ? .increase : .decrease
         }
     }

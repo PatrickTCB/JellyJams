@@ -9,6 +9,7 @@ struct GenreResultsView: View {
     let genre: GenreRef
 
     @Environment(SessionStore.self) private var session
+    @Environment(LibraryCache.self) private var cache
     @State private var loader = LoadableModel(LibraryRepository.GenreContents())
 
     private var contents: LibraryRepository.GenreContents { loader.value }
@@ -42,7 +43,7 @@ struct GenreResultsView: View {
         .refreshable { await load() }
         .refreshToolbarItem { await load() }
         .overlay { overlay }
-        .task(id: genre.id) { await load() }
+        .task(id: cache.loadKey(genre.id)) { await load() }
     }
 
     @ViewBuilder private var overlay: some View {

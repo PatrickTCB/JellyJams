@@ -18,7 +18,7 @@ struct PlaylistsView: View {
             .tvScrollingBar(title: "Playlists")
             .newPlaylistToolbarItem { await model.reload() }
             .refreshToolbarItem { await model.reload() }
-            .task(id: query) { await model.load(query, from: session.library) }
+            .task(id: model.loadKey(query)) { await model.load(query, from: session.library) }
             .refreshable { Task {await model.reload() }}
     }
 }

@@ -43,7 +43,7 @@ struct SongsView: View {
                 }
             }
             .refreshToolbarItem { await model.reload() }
-            .task(id: model.query) { await model.load(from: session.library) }
+            .task(id: model.loadKey()) { await model.load(from: session.library) }
             .refreshable { await model.reload() }
     }
 

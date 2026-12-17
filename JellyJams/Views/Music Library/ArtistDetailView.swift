@@ -9,6 +9,7 @@ struct ArtistDetailView: View {
     private static let derivedGenreLimit = 8
 
     @Environment(SessionStore.self) private var session
+    @Environment(LibraryCache.self) private var cache
     @Environment(PlaybackRouter.self) private var playbackRouter
     @Environment(PlaylistStore.self) private var playlistStore
     @State private var loader = LoadableModel(LibraryRepository.ArtistOverview())
@@ -92,7 +93,7 @@ struct ArtistDetailView: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
-        .task(id: artist.id) { await load() }
+        .task(id: cache.loadKey(artist.id)) { await load() }
     }
 
     /// The artist's own genres, falling back to the genres of their albums.

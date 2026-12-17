@@ -74,7 +74,7 @@ struct MixtapesView: View {
         #endif
         .sheet(isPresented: $isComposingTape) { MixtapeComposer() }
         .sheet(isPresented: $isShowingConfiguredTapes) { ConfiguredTapes() }
-        .task(id: query) { await model.load(query, from: session.library) }
+        .task(id: model.loadKey(query)) { await model.load(query, from: session.library) }
         .refreshable { Task { await model.reload() } }
     }
 

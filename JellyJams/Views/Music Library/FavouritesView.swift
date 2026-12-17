@@ -75,7 +75,7 @@ struct FavouritesView: View {
             ToolbarItemGroup { tabActions }
         }
         .refreshToolbarItem { await current.reload() }
-        .task(id: current.query) { await current.load(from: session.library) }
+        .task(id: current.loadKey()) { await current.load(from: session.library) }
         .refreshable { await current.reload() }
     }
 
