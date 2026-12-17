@@ -42,6 +42,8 @@ final class PagedItems {
     /// Identifies the query behind the currently loaded items, so a view that
     /// re-appears can tell "same list, keep it" from "sort changed, reload".
     @ObservationIgnored private var loadedQuery: LibraryQuery?
+    @ObservationIgnored private var needsRevalidation = false
+    private var revision = 0
 
     init(list: LibraryList, pageSize: Int? = nil) {
         self.list = list
@@ -68,6 +70,51 @@ final class PagedItems {
     var isEmpty: Bool { items.isEmpty }
     var canLoadMore: Bool { !reachedEnd }
 
+    func loadKey(_ query: LibraryQuery? = nil) -> LibraryLoadKey<LibraryQuery> {
+        LibraryLoadKey(value: query ?? self.query, revision: revision)
+    }
+
+    /// Retire both the cursor and any older in-flight response. SwiftUI's
+    /// load key asks again only for visible pages, retaining the chosen sort.
+    func invalidate() {
+        guard loader != nil else { return }
+        resetPages()
+        loadedQuery = nil
+        loader = nil
+        revision += 1
+    }
+
+    /// Ask the view's existing load task for a silent refresh. A random
+    /// order cannot be reproduced, so leave it alone until an explicit reload.
+    func requestRevalidation() {
+        guard hasLoadedOnce, !isLoading, errorMessage == nil, loadedQuery?.sortBy != .random else { return }
+        needsRevalidation = true
+        revision += 1
+    }
+
+    func apply(_ changes: UserDataChanges) {
+        guard loader != nil else { return }
+        var needsReload = isLoading
+        var additions = Set<String>()
+        if list.filters != nil {
+            additions = Set(changes.byID.compactMap { $0.value.isFavorite == true ? $0.key : nil })
+        }
+        for index in items.indices {
+            guard let id = items[index].id?.jellyfinID, let update = changes.byID[id] else { continue }
+            additions.remove(id)
+            if list.filters != nil && update.isFavorite == false { needsReload = true }
+            if let updated = changes.updated(items[index]) {
+                generation = UUID() // Retire a background read that predates the notification.
+                items[index] = updated
+            }
+        }
+        // A favourite can have entered a page we don't have. A listen can
+        // similarly bring an unseen song to the front of a history sort.
+        if needsReload || !additions.isEmpty || (changes.affectsHistory && (sortBy == .datePlayed || sortBy == .playCount)) {
+            invalidate()
+        }
+    }
+
     // MARK: - Loading
 
     /// Loads the first page unless the current ``query`` is already loaded.
@@ -90,7 +137,10 @@ final class PagedItems {
 
     /// Core of ``load(from:)``, split out so tests can drive paging directly.
     func load(_ query: LibraryQuery, using loader: @escaping PageLoader) async {
-        if query == loadedQuery, hasLoadedOnce, errorMessage == nil { return }
+        if query == loadedQuery, hasLoadedOnce, errorMessage == nil {
+            if needsRevalidation { await revalidate(using: loader) }
+            return
+        }
         loadedQuery = query
         await start(loader)
     }
@@ -103,7 +153,7 @@ final class PagedItems {
 
     func loadNextPage() async {
         guard let loader, !isLoading else { return }
-        await loadPage(generation: generation, loader: loader)
+        await loadPage(loader: loader)
     }
 
     /// Call from the last visible row to trigger the next page.
@@ -118,9 +168,32 @@ final class PagedItems {
 
     // MARK: - Internals
 
+    /// Fetch the loaded window in one request, keeping the visible rows and
+    /// cursor intact on failure. A server-side page cap is not a deletion:
+    /// only shrink the window if the server confirms the new total.
+    private func revalidate(using loader: PageLoader) async {
+        guard !isLoading else { return }
+        needsRevalidation = false
+        let request = UUID()
+        generation = request
+        guard let result = try? await loader(0, max(pageSize, nextStartIndex)),
+              !Task.isCancelled, generation == request, (result.startIndex ?? 0) == 0,
+              let rows = result.items, rows.count >= nextStartIndex || rows.count == result.totalRecordCount
+        else { return }
+        let wasAtEnd = reachedEnd
+        try? accept(result, at: 0)
+        if wasAtEnd && canLoadMore { settledLoads += 1 }
+    }
+
     private func start(_ loader: @escaping PageLoader) async {
-        generation = UUID()
+        resetPages()
         self.loader = loader
+        await loadPage(loader: loader)
+    }
+
+    private func resetPages() {
+        generation = UUID()
+        needsRevalidation = false
         items = []
         total = 0
         nextStartIndex = 0
@@ -128,16 +201,14 @@ final class PagedItems {
         errorMessage = nil
         hasLoadedOnce = false
         isLoading = false
-        await loadPage(generation: generation, loader: loader)
     }
 
-    private func loadPage(
-        generation requestGeneration: UUID,
-        loader: @escaping PageLoader
-    ) async {
-        guard requestGeneration == generation, !isLoading else { return }
+    private func loadPage(loader: @escaping PageLoader) async {
+        guard !isLoading else { return }
         if hasLoadedOnce && !canLoadMore { return }
 
+        let requestGeneration = UUID()
+        generation = requestGeneration
         isLoading = true
         errorMessage = nil
         let requestedStartIndex = nextStartIndex
@@ -147,31 +218,7 @@ final class PagedItems {
             try Task.checkCancellation()
             guard requestGeneration == generation else { return }
 
-            let pageItems = result.items ?? []
-            guard pageItems.allSatisfy({ $0.id != nil }) else {
-                throw JellyfinError.missingItemIdentifier
-            }
-            let consumed = pageItems.count
-            nextStartIndex = max(
-                requestedStartIndex + consumed,
-                (result.startIndex ?? requestedStartIndex) + consumed
-            )
-            if let totalRecordCount = result.totalRecordCount {
-                total = max(totalRecordCount, nextStartIndex)
-                reachedEnd = consumed == 0 || nextStartIndex >= totalRecordCount
-            } else {
-                total = nextStartIndex
-                reachedEnd = consumed == 0
-            }
-
-            // De-dupe defensively in case of overlapping pages.
-            var known = Set(items.compactMap(\.id))
-            for item in pageItems {
-                if let id = item.id, known.insert(id).inserted {
-                    items.append(item)
-                }
-            }
-
+            try accept(result, at: requestedStartIndex)
             isLoading = false
             hasLoadedOnce = true
             settledLoads += 1
@@ -195,6 +242,25 @@ final class PagedItems {
                 hasLoadedOnce = true
                 settledLoads += 1
             }
+        }
+    }
+
+    /// Validate before publishing a replacement or appending a page. The
+    /// server cursor advances by the raw count even for overlapping pages.
+    private func accept(_ result: BaseItemDtoQueryResult, at start: Int) throws {
+        let rows = result.items ?? []
+        var known: Set<String> = start == 0 ? [] : Set(items.compactMap(\.id))
+        let unique = try rows.filter { item in
+            guard let id = item.id else { throw JellyfinError.missingItemIdentifier }
+            return known.insert(id).inserted
+        }
+        nextStartIndex = max(start, result.startIndex ?? start) + rows.count
+        total = max(result.totalRecordCount ?? 0, nextStartIndex)
+        reachedEnd = rows.isEmpty || (result.totalRecordCount.map { nextStartIndex >= $0 } ?? false)
+        if start == 0 {
+            items = unique
+        } else {
+            items.append(contentsOf: unique)
         }
     }
 }
