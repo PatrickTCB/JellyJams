@@ -15,6 +15,7 @@ struct MainShellView: View {
     /// hosted above the tabs in ``body``, like the player and settings ones.
     @State private var isPresentingTextToTunes = false
     @Environment(SessionStore.self) private var session
+    @Environment(JellyfinUpdates.self) private var updates
     @Environment(PlaybackRouter.self) private var playbackRouter
     @Environment(PlayerPresentation.self) private var playerPresentation
     @Environment(LinkRouter.self) private var linkRouter
@@ -37,6 +38,7 @@ struct MainShellView: View {
 
     var body: some View {
         settingsHost
+            .safeAreaInset(edge: .top, spacing: 0) { serverStatus }
             #if os(tvOS)
             // The player owns the whole screen on TV, like the Music app's
             // Now Playing screen — a sheet would leave it a card over the
@@ -50,12 +52,10 @@ struct MainShellView: View {
             // toolbar item dies with the tab bar teardown on iOS.
             .sheet(isPresented: $isPresentingTextToTunes) { TextToTunesSheet() }
             #if !os(tvOS)
-            // Losing the server moves the listener to their downloaded music.
-            // tvOS has no Downloads section — the system can purge anything
-            // downloaded without warning — so there it leaves them where they
-            // are instead.
-            .onChange(of: session.serverReachable, initial: true) { _, reachable in
-                if !reachable { selection = .downloads }
+            // Stay on the current page for a restart. A shutdown or network
+            // outage goes to Downloads on devices and accounts that have it.
+            .onChange(of: shouldOpenDownloads, initial: true) { _, open in
+                if open { selection = .downloads }
             }
             #endif
             // Losing the registration removes Mixtapes from under the
@@ -99,6 +99,36 @@ struct MainShellView: View {
                 if !session.isBrowseOnly { MediaIntentHandler.requestAuthorizationIfNeeded() }
             }
             #endif
+    }
+
+    @ViewBuilder private var serverStatus: some View {
+        if let interruption = session.serverInterruption {
+            HStack {
+                if interruption == .restarting {
+                    ProgressView().controlSize(.small)
+                    Text("Jellyfin is restarting. Reconnecting…")
+                } else {
+                    Label("Jellyfin is offline", systemImage: "wifi.slash")
+                }
+            }
+            .font(.callout)
+            .padding(8)
+            .frame(maxWidth: .infinity)
+            .background(.regularMaterial)
+        } else if !updates.musicRefreshes.isEmpty {
+            VStack {
+                ForEach(updates.musicRefreshes) { refresh in
+                    ProgressView(value: refresh.percent, total: 100) {
+                        Text("Refreshing \(refresh.name)…")
+                    } currentValueLabel: {
+                        Text((refresh.percent / 100).formatted(.percent.precision(.fractionLength(0))))
+                    }
+                }
+            }
+            .padding(.horizontal)
+            .padding(.vertical, 8)
+            .background(.regularMaterial)
+        }
     }
 
     /// iOS and tvOS reach settings through a sheet rather than a scene. It is
@@ -175,6 +205,7 @@ struct MainShellView: View {
                 LibraryNavigationStack {
                     DownloadsView()
                 }
+                .id(session.canDownload)
             } label: {
                 downloadsLabel
             }
@@ -209,6 +240,7 @@ struct MainShellView: View {
                 LibraryNavigationStack {
                     DownloadsView()
                 }
+                .id(session.canDownload)
             } label: {
                 downloadsLabel
             }
@@ -275,6 +307,10 @@ struct MainShellView: View {
     }
 
     #if !os(tvOS)
+    private var shouldOpenDownloads: Bool {
+        !session.serverReachable && session.serverInterruption != .restarting && session.canDownload
+    }
+
     /// The Downloads tab icon: a dotted down-arrow while batches run, the
     /// usual down-arrow otherwise.
     private var downloadsLabel: some View {
