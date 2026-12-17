@@ -170,7 +170,7 @@ struct RootContainerView: View {
         // the live session, not just open the anchor.
         .userActivity(PlaybackHandoff.activityType, isActive: player.currentItem != nil) { activity in
             let payload = handoverPayload
-            handoverLogger.notice("[Handoff] Publishing activity: fp=\(payload?.fingerprint ?? "nil", privacy: .public) instance=\(payload?.instance ?? "nil", privacy: .public)")
+            handoverLogger.notice("[Handoff] Publishing activity: fps=\(payload?.serverFingerprint ?? "nil", privacy: .public) fpu=\(payload?.userFingerprint ?? "nil", privacy: .public) instance=\(payload?.instance ?? "nil", privacy: .public)")
             PlaybackHandoff.configure(activity, target: player.handoffTarget, handover: payload)
         }
         // A continuation from another device is a request to move the live
@@ -201,12 +201,13 @@ struct RootContainerView: View {
 
     #if !os(tvOS)
     /// This device's handover identity for the published activity: the same
-    /// account+server fingerprint the handover service advertises, plus this
-    /// install's id so a receiver can pick this device out of its browse.
+    /// server and user fingerprints the handover service advertises, plus
+    /// this install's id so a receiver can pick this device out of its browse.
     private var handoverPayload: PlaybackHandoff.HandoverPayload? {
         guard let user = session.currentUser else { return nil }
         return PlaybackHandoff.HandoverPayload(
-            fingerprint: HandoverIdentity.fingerprint(userId: user.id, serverId: user.serverId),
+            serverFingerprint: HandoverIdentity.serverFingerprint(serverId: user.serverId),
+            userFingerprint: HandoverIdentity.userFingerprint(userId: user.id),
             instance: session.deviceInfo.deviceId
         )
     }

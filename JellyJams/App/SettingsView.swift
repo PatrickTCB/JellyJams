@@ -135,10 +135,11 @@ struct SettingsView: View {
                     .textInputAutocapitalization(.words)
                     .autocorrectionDisabled()
                     #endif
+                Toggle("Allow all users in this network to control playback on this device", isOn: Bindable(preferences).allowsNetworkControl)
             } header: {
                 Text("Handover")
             } footer: {
-                Text("The name other devices show for this one in their handover menu. Leave empty to use the system device name.")
+                Text("The name other devices show for this one in their handover menu. Leave empty to use the system device name. Allowing network control lets anyone signed into the same Jellyfin server on this network control playback here; moving a playback session to another device stays limited to your own account.")
             }
 
             Section {

@@ -55,6 +55,7 @@ final class PreferencesStore {
         static let infiniteQueueEnabled = "infiniteQueueEnabled"
         static let audioNormalizationEnabled = "audioNormalizationEnabled"
         static let handoverDeviceName = "handoverDeviceName"
+        static let allowsNetworkControl = "allowsNetworkControl"
     }
 
     /// The whole reset a Jellyfin server sign-out performs: every setting
@@ -68,6 +69,7 @@ final class PreferencesStore {
         defaultPlayback = nil
         audioNormalizationEnabled = true
         handoverDeviceName = ""
+        allowsNetworkControl = false
     }
 
     /// Whether album and artist screens look up similar music.
@@ -228,6 +230,18 @@ final class PreferencesStore {
         didSet { defaults.set(handoverDeviceName, forKey: Key.handoverDeviceName) }
     }
 
+    /// Whether any user on the same Jellyfin server may control playback on
+    /// this device from the LAN, not just this account's own devices. Off by
+    /// default: handing playback control to every account on the network is
+    /// a choice the listener makes, not a fresh install's assumption.
+    ///
+    /// Published as the `open` TXT flag, and the handover API relaxes its
+    /// session and control routes to match while it is on. The handover
+    /// itself (takeover) always stays limited to the same user.
+    var allowsNetworkControl: Bool {
+        didSet { defaults.set(allowsNetworkControl, forKey: Key.allowsNetworkControl) }
+    }
+
     private let defaults: UserDefaults
 
     /// The repeat limits the backend answers with for an account that never
@@ -255,6 +269,9 @@ final class PreferencesStore {
         infiniteQueueEnabled = defaults.object(forKey: Key.infiniteQueueEnabled) as? Bool ?? false
         audioNormalizationEnabled = defaults.object(forKey: Key.audioNormalizationEnabled) as? Bool ?? true
         handoverDeviceName = defaults.string(forKey: Key.handoverDeviceName) ?? ""
+        // Off until asked for: an absent key must not open control to the
+        // whole network.
+        allowsNetworkControl = defaults.object(forKey: Key.allowsNetworkControl) as? Bool ?? false
     }
 
     /// The ending to match, or nil when there is nothing to match with.
