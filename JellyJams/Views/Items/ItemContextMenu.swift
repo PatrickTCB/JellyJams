@@ -3,8 +3,7 @@ import SwiftUI
 /// Right-click (macOS) and long-press (iOS / iPadOS / tvOS) actions for a
 /// library collection tile — album, artist, playlist or genre.
 ///
-/// The item's songs are resolved lazily, only once an action is chosen, so a
-/// grid of hundreds of tiles costs no extra requests.
+/// The item's songs are resolved lazily, only once an action is chosen.
 struct ItemContextMenu: ViewModifier {
     let item: BaseItemDto
 
@@ -18,27 +17,19 @@ struct ItemContextMenu: ViewModifier {
     @Environment(\.gridRefreshAction) private var gridRefreshAction
     @Environment(\.offlineBrowsing) private var offlineBrowsing
 
-    @State private var isPresentingNewPlaylist = false
+    @State private var isAddingToPlaylist = false
     @State private var isConfirmingDeletePlaylist = false
+    @State private var isEditingPlaylist = false
+    @State private var currentVisibility: Bool?
     #if !os(tvOS)
     @State private var isPresentingShare = false
     #endif
-    @State private var newPlaylistName = ""
 
     private enum CollectionAction {
         case play
         case shuffle
         case playNext
         case addToQueue
-        case addToPlaylist(id: String)
-        case newPlaylist(name: String)
-        case deletePlaylist
-    }
-
-    /// Playlists a collection can be added to. A playlist can't be added to
-    /// itself.
-    private var destinationPlaylists: [BaseItemDto] {
-        playlistStore.playlists.filter { $0.id != nil && $0.id != item.id }
     }
 
     private var isPlaylist: Bool { item.itemType == .playlist }
@@ -46,20 +37,32 @@ struct ItemContextMenu: ViewModifier {
     func body(content: Content) -> some View {
         content
             .contextMenu { menuItems }
-            .onAppear { if !offlineBrowsing && !session.isBrowseOnly { playlistStore.refreshIfNeeded() } }
-            .alert("New Playlist", isPresented: $isPresentingNewPlaylist) {
-                TextField("Name", text: $newPlaylistName)
-                Button("Cancel", role: .cancel) { newPlaylistName = "" }
-                Button("Create") {
-                    perform(.newPlaylist(name: newPlaylistName))
-                    newPlaylistName = ""
+            .loadPlaylistAccess(for: offlineBrowsing ? nil : item)
+            .sheet(isPresented: $isAddingToPlaylist) {
+                PlaylistSheet(source: .collection(item))
+            }
+            .alert("Playlist Visibility", isPresented: Binding(
+                get: { currentVisibility != nil },
+                set: { if !$0 { currentVisibility = nil } }
+            ), presenting: currentVisibility) { isPublic in
+                Button(isPublic ? "Make Private" : "Make Public") {
+                    editPlaylist { id in try await playlistStore.setPublic(!isPublic, id: id) }
                 }
-            } message: {
-                Text("Create a playlist from the songs in “\(item.displayName)”.")
+                Button("Cancel", role: .cancel) { }
+            } message: { isPublic in
+                Text(isPublic
+                    ? "“\(item.displayName)” is public. Making it private keeps any individual shares."
+                    : "“\(item.displayName)” is private. Anyone on this Jellyfin server can view a public playlist.")
             }
             .alert("Delete Playlist", isPresented: $isConfirmingDeletePlaylist) {
                 Button("Cancel", role: .cancel) { }
-                Button("Delete", role: .destructive) { perform(.deletePlaylist) }
+                Button("Delete", role: .destructive) {
+                    editPlaylist { id in
+                        try await playlistStore.deletePlaylist(id: id)
+                        if downloads.isDownloaded(item) { downloads.remove(item) }
+                        await gridRefreshAction?()
+                    }
+                }
             } message: {
                 Text("“\(item.displayName)” will be deleted from the server, along with any downloaded copy. This can’t be undone.")
             }
@@ -81,25 +84,7 @@ struct ItemContextMenu: ViewModifier {
 
         Divider()
 
-        Menu {
-            Button {
-                newPlaylistName = item.displayName
-                presentNewPlaylistPrompt()
-            } label: {
-                Label("New Playlist…", systemImage: "plus")
-            }
-
-            if !destinationPlaylists.isEmpty {
-                Divider()
-                ForEach(destinationPlaylists) { playlist in
-                    Button(playlist.displayName) {
-                        if let id = playlist.id { perform(.addToPlaylist(id: id)) }
-                    }
-                }
-            }
-        } label: {
-            Label("Add to Playlist", systemImage: "text.badge.plus")
-        }
+        AddToPlaylistButton(isPresented: $isAddingToPlaylist)
 
         // Bans only appear for items that can be banned (albums and artists —
         // not playlists or genres), and only while the backend can take them.
@@ -186,35 +171,50 @@ struct ItemContextMenu: ViewModifier {
             Button { navigator.open(item) } label: {
                 Label("View", systemImage: "music.note.list")
             }
-            Button(role: .destructive) {
-                Task {
-                    await Self.waitForPresentationDismissal()
-                    isConfirmingDeletePlaylist = true
+            if !session.isBrowseOnly, !offlineBrowsing, playlistStore.editAccess(for: item) == .editable {
+                Button {
+                    // GET /Playlists/{id} includes every song id, so ask for
+                    // OpenAccess only when the user wants to change it.
+                    editPlaylist { id in
+                        async let visibility = playlistStore.isPublic(id: id)
+                        await Self.waitForPresentationDismissal()
+                        currentVisibility = try await visibility
+                    }
+                } label: {
+                    Label("Playlist Visibility…", systemImage: "eye")
                 }
-            } label: {
-                Label("Delete Playlist", systemImage: "trash")
+                .disabled(isEditingPlaylist)
+                if item.canDelete == true {
+                    Button(role: .destructive) {
+                        Task {
+                            await Self.waitForPresentationDismissal()
+                            isConfirmingDeletePlaylist = true
+                        }
+                    } label: {
+                        Label("Delete Playlist", systemImage: "trash")
+                    }
+                    .disabled(isEditingPlaylist)
+                }
             }
-            .disabled(session.isBrowseOnly)
         }
     }
 
     // MARK: - Actions
 
-    /// Presentations raised in the same run loop turn as a dismissing context
-    /// menu are swallowed, so a prompt opened straight from a menu button
-    /// waits for the menu to leave the screen first. Action errors don't need
-    /// this — they surface through the root-hosted alert, which no dismissal
-    /// can compete with.
-    private func presentNewPlaylistPrompt() {
+    private func editPlaylist(_ action: @escaping (String) async throws -> Void) {
+        guard let id = item.id, !isEditingPlaylist else { return }
+        isEditingPlaylist = true
         Task {
-            await Self.waitForPresentationDismissal()
-            isPresentingNewPlaylist = true
+            defer { isEditingPlaylist = false }
+            do {
+                try await action(id)
+            } catch where !error.isCancellation {
+                playlistStore.presentActionError(error.userFacingMessage)
+            } catch {}
         }
     }
 
     #if !os(tvOS)
-    /// Raised from the context menu, so the dialog waits for the menu to
-    /// leave the screen first, for the new playlist prompt's reason.
     private func presentShareDialog() {
         Task {
             await Self.waitForPresentationDismissal()
@@ -223,6 +223,7 @@ struct ItemContextMenu: ViewModifier {
     }
     #endif
 
+    /// Presentations raised in the same turn as a dismissing menu are swallowed.
     private static func waitForPresentationDismissal() async {
         try? await Task.sleep(for: .milliseconds(300))
     }
@@ -232,23 +233,8 @@ struct ItemContextMenu: ViewModifier {
             playlistStore.presentActionError(JellyfinError.notAuthenticated.errorDescription)
             return
         }
-        if case .newPlaylist(let name) = action,
-           name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            playlistStore.presentActionError(JellyfinError.emptyPlaylistName.errorDescription)
-            return
-        }
-
         Task {
             do {
-                if case .deletePlaylist = action {
-                    guard let id = item.id else { throw JellyfinError.missingItemIdentifier }
-                    try await playlistStore.deletePlaylist(id: id)
-                    if downloads.isDownloaded(item) {
-                        downloads.remove(item)
-                    }
-                    await gridRefreshAction?()
-                    return
-                }
                 let tracks = try await client.tracks(for: item)
                 guard !tracks.isEmpty else {
                     throw JellyfinError.emptyCollection(item.displayName)
@@ -262,14 +248,6 @@ struct ItemContextMenu: ViewModifier {
                     playbackRouter.surface.playNext(tracks)
                 case .addToQueue:
                     playbackRouter.surface.addToQueue(tracks)
-                case .addToPlaylist(let playlistId):
-                    try await playlistStore.add(itemIds: tracks.compactMap(\.id),
-                                                toPlaylistWithId: playlistId)
-                case .newPlaylist(let name):
-                    try await playlistStore.createPlaylist(named: name,
-                                                           itemIds: tracks.compactMap(\.id))
-                case .deletePlaylist:
-                    break // handled before track loading
                 }
             } catch {
                 playlistStore.presentActionError(error.userFacingMessage)
