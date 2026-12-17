@@ -184,6 +184,32 @@ final class JellyfinServiceTests: XCTestCase {
 
     // MARK: - Playlists & track resolution
 
+    func testPlaylistPermissionUsesTheCurrentUsersEffectiveAccess() async throws {
+        let userID = "0123456789abcdef0123456789abcdef"
+        let client = makeClient().authenticated(with: .init(userId: userID, token: "token"))
+        URLProtocolStub.handler = { request in
+            XCTAssertEqual(request.httpMethod, "GET")
+            XCTAssertEqual(request.url?.path, "/jellyfin/Playlists/mix/Users/\(userID)")
+            let json = #"{"UserId":"01234567-89AB-CDEF-0123-456789ABCDEF","CanEdit":true}"#
+            return (try emptyResponse(for: request, statusCode: 200), Data(json.utf8))
+        }
+
+        let canEdit = try await client.canEditPlaylist(playlistId: "mix")
+        XCTAssertTrue(canEdit)
+    }
+
+    func testPublicAccessOrIncompletePermissionDoesNotGrantEditing() async throws {
+        let client = makeClient()
+        for (status, json) in [(403, ""), (404, ""), (200, #"{"UserId":"user-id"}"#),
+                               (200, #"{"UserId":"someone-else","CanEdit":true}"#)] {
+            URLProtocolStub.handler = { request in
+                (try emptyResponse(for: request, statusCode: status), Data(json.utf8))
+            }
+            let canEdit = try await client.canEditPlaylist(playlistId: "mix")
+            XCTAssertFalse(canEdit)
+        }
+    }
+
     func testAddItemsToPlaylistSendsBatchedIdsForLargeSelections() async throws {
         let recorder = RequestRecorder()
         URLProtocolStub.handler = { request in
@@ -230,6 +256,7 @@ final class JellyfinServiceTests: XCTestCase {
         XCTAssertEqual(body["MediaType"] as? String, "Audio")
         XCTAssertEqual(body["UserId"] as? String, "user-id")
         XCTAssertEqual(body["Ids"] as? [String], Array(ids.prefix(100)))
+        XCTAssertEqual(body["IsPublic"] as? Bool, false)
 
         let append = try XCTUnwrap(requests.last)
         XCTAssertEqual(append.path, "/jellyfin/Playlists/new-playlist/Items")
@@ -243,7 +270,7 @@ final class JellyfinServiceTests: XCTestCase {
             return (try emptyResponse(for: request, statusCode: 200), Data(#"{"Id":"new-playlist"}"#.utf8))
         }
 
-        _ = try await makeClient().createPlaylist(name: "Empty", itemIds: [])
+        _ = try await makeClient().createPlaylist(name: "Empty", itemIds: [], isPublic: true)
 
         let requests = recorder.all
         XCTAssertEqual(requests.count, 1, "An empty playlist needs no follow-up append")
@@ -251,6 +278,7 @@ final class JellyfinServiceTests: XCTestCase {
             try JSONSerialization.jsonObject(with: try XCTUnwrap(requests.first).body) as? [String: Any]
         )
         XCTAssertNil(body["Ids"])
+        XCTAssertEqual(body["IsPublic"] as? Bool, true)
     }
 
     func testDeletePlaylistSendsADeleteItemRequest() async throws {

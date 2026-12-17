@@ -49,6 +49,7 @@ final class LibraryRepositoryTests: XCTestCase {
 
         XCTAssertEqual(request.values(for: "includeItemTypes"), ["Playlist"])
         XCTAssertEqual(request.values(for: "mediaTypes"), ["Audio"])
+        XCTAssertTrue(request.values(for: "fields").contains("CanDelete"))
     }
 
     /// Each favourite list must request the same item type as its browse
