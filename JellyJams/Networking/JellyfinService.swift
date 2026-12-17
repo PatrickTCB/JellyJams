@@ -129,8 +129,11 @@ final class JellyfinService: Sendable {
 
     /// The SDK handles short outages with exponential backoff. Bound that
     /// burst: even a failed upgrade can post device capabilities twice.
+    /// Media control is advertised so non-Apple clients can drive the basic
+    /// transport (play, pause, next, previous); Bonjour handover remains the
+    /// primary, full-featured remote-control path.
     func openEventSocket() -> JellyfinSocket.Session {
-        apiClient.socket(supportsMediaControl: false, supportedCommands: [], playableMediaTypes: [])
+        apiClient.socket(supportsMediaControl: true, supportedCommands: [], playableMediaTypes: [.audio])
             .connect(reconnectAttempts: Self.socketRetries, healthyUptime: Self.healthySocketUptime)
     }
 

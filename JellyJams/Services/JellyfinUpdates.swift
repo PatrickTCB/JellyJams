@@ -36,6 +36,7 @@ final class JellyfinUpdates {
     private let favourites: FavouriteStore
     private let playlists: PlaylistStore
     private let downloads: DownloadStore
+    private let handover: HandoverService
     private let retryInterval: Duration
     private let connect: (JellyfinService) -> any JellyfinEventSource
 
@@ -59,6 +60,7 @@ final class JellyfinUpdates {
         favourites: FavouriteStore,
         playlists: PlaylistStore,
         downloads: DownloadStore,
+        handover: HandoverService,
         retryInterval: Duration = .seconds(15 * 60),
         connect: @escaping (JellyfinService) -> any JellyfinEventSource = { $0.openEventSocket() }
     ) {
@@ -67,6 +69,7 @@ final class JellyfinUpdates {
         self.favourites = favourites
         self.playlists = playlists
         self.downloads = downloads
+        self.handover = handover
         self.retryInterval = retryInterval
         self.connect = connect
     }
@@ -117,7 +120,7 @@ final class JellyfinUpdates {
                             shortConnections = 0
                         }
                     case let .message(message):
-                        receive(message, from: client)
+                        await receive(message, from: client)
                     }
                 }
             } catch JellyfinSocket.Session.SocketError.unauthorized(let status) {
@@ -196,7 +199,7 @@ final class JellyfinUpdates {
         }
     }
 
-    private func receive(_ message: OutboundWebSocketMessage, from client: JellyfinService) {
+    private func receive(_ message: OutboundWebSocketMessage, from client: JellyfinService) async {
         switch message {
         case let .userDataChangedMessage(message):
             guard let data = message.data, data.userID?.jellyfinID == client.userId?.jellyfinID else { return }
@@ -228,6 +231,19 @@ final class JellyfinUpdates {
             session.serverWillStop(.shuttingDown)
         case let .refreshProgressMessage(message):
             if let data = message.data { receiveProgress(data, from: client) }
+        case let .playstateMessage(message):
+            // Basic transport only, applied exactly as a handover command
+            // would be. Stop, seek, and the general commands stay ignored.
+            let action: HandoverControl.Action?
+            switch message.data?.command {
+            case .playPause: action = .togglePlayPause
+            case .pause: action = .pause
+            case .unpause: action = .play
+            case .nextTrack: action = .next
+            case .previousTrack: action = .previous
+            default: action = nil
+            }
+            if let action { await handover.apply(HandoverControl(action: action)) }
         default:
             break
         }

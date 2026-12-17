@@ -53,7 +53,7 @@ final class AppServices {
         linkRouter = LinkRouter(session: session, playbackRouter: playbackRouter)
         updates = JellyfinUpdates(
             session: session, cache: libraryCache, favourites: favourites,
-            playlists: playlistStore, downloads: downloads
+            playlists: playlistStore, downloads: downloads, handover: handover
         )
 
         // Wiring follows the signed-in state wherever it changes, including
