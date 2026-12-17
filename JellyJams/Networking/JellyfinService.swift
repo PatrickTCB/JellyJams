@@ -23,7 +23,7 @@ final class JellyfinService: Sendable {
     /// hands back a client on the same loading system: a test's stubbed
     /// configuration must survive sign-in, not just dress the probe. Nil in
     /// production, where every client builds the default setup.
-    nonisolated(unsafe) private let sessionConfiguration: URLSessionConfiguration?
+    private let sessionConfiguration: URLSessionConfiguration?
 
     private static let defaultFields: [JellyfinAPI.ItemFields] = [
         .genres,
