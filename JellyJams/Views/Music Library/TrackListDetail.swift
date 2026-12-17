@@ -47,6 +47,8 @@ struct TrackListDetail: View {
     /// A press event for the Remove button's haptic — the queue's Clear
     /// arrangement.
     @State private var removePresses = 0
+    /// Whether the header cover's full-artwork zoom is showing.
+    @State private var isZoomingArtwork = false
     
     private var tracks: [BaseItemDto] {
         let raw = downloaded
@@ -112,6 +114,15 @@ struct TrackListDetail: View {
             }
         }
         .listStyle(.plain)
+        // Hosted on the list, not the header cover: the cover lives inside a
+        // `ViewThatFits` whose candidates swap as the page resizes, and a
+        // sheet hosted by the losing candidate would leave with it.
+        .sheet(isPresented: $isZoomingArtwork) {
+            ArtworkZoomView(
+                url: downloaded ? nil : session.library.artworkURL(for: headerItem),
+                localURL: downloads.localArtworkURL(for: headerItem)
+            )
+        }
         #if os(iOS)
         // The reordering API's container: rows marked `.reorderable()` (the
         // playlist's track rows) can be dragged — alone or, when selected,
@@ -381,13 +392,19 @@ struct TrackListDetail: View {
         /// Downloaded collections show the cover saved alongside their songs;
         /// the server is never asked for it.
         var localArtworkURL: URL? { downloads.localArtworkURL(for: headerItem) }
-        return ArtworkImage(
-            url: downloaded ? nil : session.library.artworkURL(for: headerItem, size: 500),
-            localURL: localArtworkURL,
-            cornerRadius: 8,
-            placeholderSystemImage: headerItem.itemType == .playlist ? "music.note.list" : "square.stack"
-        )
-        .shadow(color: .black.opacity(0.2), radius: 8, y: 4)
+        return Button {
+            isZoomingArtwork = true
+        } label: {
+            ArtworkImage(
+                url: downloaded ? nil : session.library.artworkURL(for: headerItem, size: 500),
+                localURL: localArtworkURL,
+                cornerRadius: 8,
+                placeholderSystemImage: headerItem.itemType == .playlist ? "music.note.list" : "square.stack"
+            )
+            .shadow(color: .black.opacity(0.2), radius: 8, y: 4)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("View artwork")
     }
 
     private func info(alignment: HorizontalAlignment) -> some View {

@@ -29,6 +29,8 @@ struct CollectionHeader: View {
     @Environment(DownloadStore.self) private var downloads
     /// Downloaded content never builds a server artwork request.
     @Environment(\.offlineBrowsing) private var offlineBrowsing
+    /// Whether the cover's full-artwork zoom is showing.
+    @State private var isZoomingArtwork = false
 
     /// Downloaded artwork comes from disk and is never re-requested; see
     /// ``ArtworkImage`` and ``DownloadStore/localArtworkURL(for:)``.
@@ -46,16 +48,31 @@ struct CollectionHeader: View {
                 info(alignment: .center)
             }
         }
+        // Hosted outside the `ViewThatFits`, whose candidates swap as the
+        // page resizes: a sheet hosted by the losing candidate would leave
+        // with it.
+        .sheet(isPresented: $isZoomingArtwork) {
+            ArtworkZoomView(
+                url: offlineBrowsing ? nil : session.library.artworkURL(for: item),
+                localURL: artworkFileURL
+            )
+        }
     }
 
     private var artwork: some View {
-        return ArtworkImage(
-            url: offlineBrowsing ? nil : session.library.artworkURL(for: item, size: 500),
-            localURL: artworkFileURL,
-            cornerRadius: isCircular ? 500 : 8,
-            placeholderSystemImage: isCircular ? "music.mic" : "guitars"
-        )
-        .shadow(color: .black.opacity(0.2), radius: 8, y: 4)
+        Button {
+            isZoomingArtwork = true
+        } label: {
+            ArtworkImage(
+                url: offlineBrowsing ? nil : session.library.artworkURL(for: item, size: 500),
+                localURL: artworkFileURL,
+                cornerRadius: isCircular ? 500 : 8,
+                placeholderSystemImage: isCircular ? "music.mic" : "guitars"
+            )
+            .shadow(color: .black.opacity(0.2), radius: 8, y: 4)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("View artwork")
     }
 
     @ViewBuilder private var playButton: some View {
