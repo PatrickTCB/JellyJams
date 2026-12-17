@@ -734,7 +734,11 @@ final class JellyfinService: Sendable {
         return apiClient.url(with: request)
     }
 
-    func artworkURL(for item: BaseItemDto, size: Int) -> URL? {
+    /// Artwork for an item at `size` pixels on its longest side, or — with no
+    /// size — the server's original, uncapped. The fallback chain is the same
+    /// either way: the item's own primary image, its album's, then a tagless
+    /// request for container types.
+    func artworkURL(for item: BaseItemDto, size: Int? = nil) -> URL? {
         if let tag = item.primaryImageTag {
             return artworkURL(itemId: item.id, tag: tag, maxWidth: size, maxHeight: size)
         }
