@@ -736,8 +736,9 @@ struct LibraryRepository: Sendable {
 
     /// Artwork for an item, or `nil` when signed out or the item has no image.
     /// Returning `nil` rather than throwing keeps this usable inline in a view
-    /// body, where a missing image is a placeholder and not an error.
-    func artworkURL(for item: BaseItemDto, size: Int) -> URL? {
+    /// body, where a missing image is a placeholder and not an error. No size
+    /// asks for the server's original, uncapped.
+    func artworkURL(for item: BaseItemDto, size: Int? = nil) -> URL? {
         client?.artworkURL(for: item, size: size)
     }
 }

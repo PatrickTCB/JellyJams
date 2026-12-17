@@ -90,6 +90,36 @@ enum ArtworkDecoder {
         }.value.image
     }
 
+    /// Decodes artwork at its full pixel size — the zoom's original-quality
+    /// read, where the bucketed decodes above downsample for their display
+    /// size. Same off-main-actor arrangement.
+    static func decodeFullSize(fileAt url: URL) async -> PlatformImage? {
+        await Task.detached(priority: .userInitiated) {
+            DecodedArtwork(image: Self.fullSize(from: CGImageSourceCreateWithURL(url as CFURL, nil)))
+        }.value.image
+    }
+
+    static func decodeFullSize(data: Data) async -> PlatformImage? {
+        await Task.detached(priority: .userInitiated) {
+            DecodedArtwork(image: Self.fullSize(from: CGImageSourceCreateWithData(data as CFData, nil)))
+        }.value.image
+    }
+
+    /// The thumbnail API at the image's own pixel size: nothing is
+    /// downscaled, and any stored rotation is applied as in the bucketed
+    /// decode. A source whose dimensions cannot be read falls back to an
+    /// unbounded thumbnail, which the API likewise leaves at original size.
+    private static func fullSize(from source: CGImageSource?) -> PlatformImage? {
+        guard let source else { return nil }
+        var maxPixelSize = Int.max
+        if let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] {
+            let width = properties[kCGImagePropertyPixelWidth] as? Int ?? 0
+            let height = properties[kCGImagePropertyPixelHeight] as? Int ?? 0
+            if width > 0, height > 0 { maxPixelSize = max(width, height) }
+        }
+        return thumbnail(from: source, maxPixelSize: maxPixelSize)
+    }
+
     /// Decodes the first image of `source` at `maxPixelSize` pixels on its
     /// longest side, with any stored rotation applied. A source smaller than
     /// `maxPixelSize` is not scaled up.
