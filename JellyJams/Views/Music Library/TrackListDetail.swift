@@ -22,6 +22,7 @@ struct TrackListDetail: View {
     @Environment(LibraryCache.self) private var cache
     @Environment(LibraryNavigator.self) private var navigator
     @Environment(DownloadStore.self) private var downloads
+    @Environment(PlaylistStore.self) private var playlistStore
     @Environment(PlaybackRouter.self) private var playbackRouter
     @State private var loader = LoadableModel<[BaseItemDto]>([])
     /// Measured here rather than inside the row so the suggestion row can
@@ -219,6 +220,7 @@ struct TrackListDetail: View {
         // On the list, not the toolbar button: Remove leaves with the
         // selection it just emptied.
         .sensoryFeedback(.success, trigger: removePresses)
+        .loadPlaylistAccess(for: downloaded ? nil : headerItem)
         .task(id: cache.loadKey(headerItem.id)) { await reload() }
         .refreshableWhenAvailable(!downloaded) { await reload() }
         .refreshToolbarItem(isAvailable: showsRefreshToolbarItem) { await reload() }
@@ -522,15 +524,15 @@ struct TrackListDetail: View {
     /// server-backed playlist gets drag reordering and batch removal; row
     /// selection itself exists on every collection.
     private var isEditablePlaylist: Bool {
-        headerItem.itemType == .playlist && !downloaded && !session.isBrowseOnly
+        !downloaded && !session.isBrowseOnly && playlistStore.editAccess(for: headerItem) == .editable
     }
 
     private func removeFromPlaylist(_ track: BaseItemDto) {
-        guard let entryId = track.playlistItemID else { return }
+        guard isEditablePlaylist, let entryId = track.playlistItemID else { return }
         Task {
             // Failed removes surface as the track simply surviving the
             // reload; no separate error UI.
-            try? await session.library.removeFromPlaylist(playlistId: headerItem.id, entryIds: [entryId])
+            try? await playlistStore.removeFromPlaylist(playlistId: headerItem.id, entryIds: [entryId])
             await reload()
         }
     }
@@ -566,7 +568,7 @@ struct TrackListDetail: View {
         // interleave two POST sequences and corrupt the order, so drags that
         // arrive before the server has settled are refused — their rows snap
         // back to the settled arrangement.
-        guard !isReplayingMoves else { return }
+        guard isEditablePlaylist, !isReplayingMoves else { return }
         isReplayingMoves = true
         let before = tracks
         loader.mutate { $0 = reordered }
@@ -612,7 +614,7 @@ struct TrackListDetail: View {
     private func replay(_ ops: [PlaylistMoveOp]) async {
         for op in ops {
             do {
-                try await session.library.moveInPlaylist(
+                try await playlistStore.moveInPlaylist(
                     playlistId: headerItem.id,
                     entryId: op.entryId,
                     to: op.index
@@ -625,6 +627,7 @@ struct TrackListDetail: View {
 
     /// Removes every selected entry in one request, then refreshes.
     private func removeSelectedTracks() {
+        guard isEditablePlaylist else { return }
         let entryIds = trackEntries
             .filter { selection.contains($0.id) }
             .compactMap(\.item.playlistItemID)
@@ -634,7 +637,7 @@ struct TrackListDetail: View {
         Task {
             // Failed removes surface as the tracks simply surviving the
             // reload; no separate error UI.
-            try? await session.library.removeFromPlaylist(playlistId: headerItem.id, entryIds: entryIds)
+            try? await playlistStore.removeFromPlaylist(playlistId: headerItem.id, entryIds: entryIds)
             await reload()
         }
     }

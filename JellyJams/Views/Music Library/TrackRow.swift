@@ -45,15 +45,12 @@ struct TrackRow: View {
     @Environment(SessionStore.self) private var session
     @Environment(PlaybackRouter.self) private var playbackRouter
     @Environment(LibraryNavigator.self) private var navigator
-    @Environment(PlaylistStore.self) private var playlistStore
     @Environment(FavouriteStore.self) private var favourites
     @Environment(DownloadStore.self) private var downloads
-    /// Inside the Downloads section the row must issue no requests at all: no
-    /// artwork fetch, and no background playlist-cache refresh on appear.
+    /// Inside the Downloads section the row must issue no requests on appear.
     @Environment(\.offlineBrowsing) private var offlineBrowsing
 
-    @State private var isPresentingNewPlaylist = false
-    @State private var newPlaylistName = ""
+    @State private var isAddingToPlaylist = false
     @State private var isPresentingLyrics = false
     #if !os(tvOS)
     @State private var isPresentingShare = false
@@ -82,16 +79,8 @@ struct TrackRow: View {
     var body: some View {
         playTarget
             .contextMenu { contextMenu }
-            .onAppear { if !offlineBrowsing && !session.isBrowseOnly { playlistStore.refreshIfNeeded() } }
-            .alert("New Playlist", isPresented: $isPresentingNewPlaylist) {
-                TextField("Name", text: $newPlaylistName)
-                Button("Cancel", role: .cancel) { newPlaylistName = "" }
-                Button("Create") {
-                    perform(.newPlaylist(name: newPlaylistName))
-                    newPlaylistName = ""
-                }
-            } message: {
-                Text(newPlaylistMessage)
+            .sheet(isPresented: $isAddingToPlaylist) {
+                PlaylistSheet(source: .tracks(contextTracks))
             }
             .sheet(isPresented: $isPresentingLyrics) { LyricsView(track: track) }
             #if !os(tvOS)
@@ -247,15 +236,6 @@ struct TrackRow: View {
         #endif
     }
 
-    private enum TrackAction {
-        case addToPlaylist(id: String)
-        case newPlaylist(name: String)
-    }
-
-    private var destinationPlaylists: [BaseItemDto] {
-        playlistStore.playlists.filter { $0.id != nil }
-    }
-
     /// The tracks the context menu acts on: the whole selection when this row
     /// is part of it — acting on one selected row acts on all, the standard
     /// multi-selection behaviour — otherwise this row alone. Compared by
@@ -284,24 +264,7 @@ struct TrackRow: View {
             InstantMixButton(item: track)
         }
 
-        Menu {
-            Button {
-                presentNewPlaylistPrompt()
-            } label: {
-                Label("New Playlist…", systemImage: "plus")
-            }
-
-            if !destinationPlaylists.isEmpty {
-                Divider()
-                ForEach(destinationPlaylists) { playlist in
-                    Button(playlist.displayName) {
-                        if let id = playlist.id { perform(.addToPlaylist(id: id)) }
-                    }
-                }
-            }
-        } label: {
-            Label("Add to Playlist", systemImage: "text.badge.plus")
-        }
+        AddToPlaylistButton(isPresented: $isAddingToPlaylist)
 
         // The song option covers the selection the row belongs to; the
         // album and artist options stay the row's own, as its navigation
@@ -397,8 +360,6 @@ struct TrackRow: View {
         }
     }
 
-    /// Raised from the context menu, so the sheet waits for the menu to
-    /// leave the screen first, for the new playlist prompt's reason below.
     private func presentLyrics() {
         Task {
             await Self.waitForPresentationDismissal()
@@ -407,8 +368,6 @@ struct TrackRow: View {
     }
 
     #if !os(tvOS)
-    /// Raised from the context menu, so the dialog waits for the menu to
-    /// leave the screen first, for the new playlist prompt's reason below.
     private func presentShareDialog() {
         Task {
             await Self.waitForPresentationDismissal()
@@ -417,48 +376,8 @@ struct TrackRow: View {
     }
     #endif
 
-    // MARK: - Playlist Actions
-
-    /// Presentations raised in the same run loop turn as a dismissing context
-    /// menu are swallowed, so a prompt opened straight from a menu button
-    /// waits for the menu to leave the screen first. Action errors don't need
-    /// this — they surface through the root-hosted alert, which no dismissal
-    /// can compete with.
-    private func presentNewPlaylistPrompt() {
-        Task {
-            await Self.waitForPresentationDismissal()
-            isPresentingNewPlaylist = true
-        }
-    }
-
+    /// Presentations raised in the same turn as a dismissing menu are swallowed.
     private static func waitForPresentationDismissal() async {
         try? await Task.sleep(for: .milliseconds(300))
-    }
-
-    private var newPlaylistMessage: String {
-        if contextTracks.count == 1 {
-            return "Create a playlist containing “\(track.displayName)”."
-        }
-        return "Create a playlist containing \(Format.songCount(contextTracks.count))."
-    }
-
-    private func perform(_ action: TrackAction) {
-        let ids = contextTracks.compactMap(\.id)
-        guard !ids.isEmpty else {
-            playlistStore.presentActionError(JellyfinError.missingItemIdentifier.errorDescription)
-            return
-        }
-        Task {
-            do {
-                switch action {
-                case .addToPlaylist(let playlistId):
-                    try await playlistStore.add(itemIds: ids, toPlaylistWithId: playlistId)
-                case .newPlaylist(let name):
-                    try await playlistStore.createPlaylist(named: name, itemIds: ids)
-                }
-            } catch {
-                playlistStore.presentActionError(error.userFacingMessage)
-            }
-        }
     }
 }
