@@ -1,6 +1,7 @@
 import Foundation
 import Get
 import JellyfinAPI
+import Synchronization
 
 /// Authenticated session details for a signed-in Jellyfin user.
 struct ServerCredentials: Sendable, Hashable {
@@ -13,7 +14,10 @@ struct ServerCredentials: Sendable, Hashable {
 final class JellyfinService: Sendable {
     let baseURL: URL
     let deviceInfo: DeviceInfo
-    let credentials: ServerCredentials?
+    /// A policy update belongs to the same authenticated session. Keep the
+    /// client (including the socket and any outstanding requests) alive.
+    private let sessionCredentials: Mutex<ServerCredentials?>
+    var credentials: ServerCredentials? { sessionCredentials.withLock { $0 } }
     private let apiClient: JellyfinAPI.JellyfinClient
     /// The injected loading configuration, kept so ``authenticated(with:)``
     /// hands back a client on the same loading system: a test's stubbed
@@ -46,7 +50,7 @@ final class JellyfinService: Sendable {
     ) {
         self.baseURL = baseURL
         self.deviceInfo = deviceInfo
-        self.credentials = credentials
+        self.sessionCredentials = Mutex(credentials)
         self.sessionConfiguration = sessionConfiguration
 
         let networkConfiguration: URLSessionConfiguration
@@ -91,6 +95,10 @@ final class JellyfinService: Sendable {
     var userId: String? { credentials?.userId }
     var policy: UserMediaPolicy { credentials?.policy ?? UserMediaPolicy() }
 
+    func updatePolicy(_ policy: UserMediaPolicy?) {
+        sessionCredentials.withLock { $0?.policy = policy }
+    }
+
     /// Updated by the session's reachability checks. Until Jellyfin confirms
     /// this connection is local, apply the remote limit if there is one.
     @MainActor var isInServerNetwork = false
@@ -114,6 +122,27 @@ final class JellyfinService: Sendable {
 
     func publicSystemInfo() async throws -> JellyfinAPI.PublicSystemInfo {
         try await apiClient.send(Paths.getPublicSystemInfo).value
+    }
+
+    static let socketRetries = 3
+    static let healthySocketUptime: Duration = .seconds(30)
+
+    /// The SDK handles short outages with exponential backoff. Bound that
+    /// burst: even a failed upgrade can post device capabilities twice.
+    func openEventSocket() -> JellyfinSocket.Session {
+        apiClient.socket(supportsMediaControl: false, supportedCommands: [], playableMediaTypes: [])
+            .connect(reconnectAttempts: Self.socketRetries, healthyUptime: Self.healthySocketUptime)
+    }
+
+    func currentUser() async throws -> JellyfinAPI.UserDto {
+        try await apiClient.send(Paths.getCurrentUser).value
+    }
+
+    /// RefreshProgress carries a folder id, but no name or media type.
+    func musicLibraries() async throws -> [BaseItemDto] {
+        let request = Paths.getUserViews(parameters: .init(userID: try requireUserId()))
+        let result = try await apiClient.send(request).value
+        return (result.items ?? []).filter { $0.collectionType == .music }
     }
     
     /// Only capped users need Jellyfin's view of the connection. The endpoint
@@ -561,6 +590,27 @@ final class JellyfinService: Sendable {
     }
 
     // MARK: - Favourites
+
+    /// A missing item or an omitted favourite flag is not a negative answer.
+    /// Only ask for the items the app has a newer value for than the queue.
+    func favouriteStates(for ids: [String]) async throws -> [String: Bool] {
+        let userID = try requireUserId()
+        var states: [String: Bool] = [:]
+        for batch in ids.chunked(into: Self.playlistBatchSize) {
+            try Task.checkCancellation()
+            let request = Paths.getItems(parameters: .init(
+                userID: userID, enableUserData: true, ids: batch,
+                enableTotalRecordCount: false, enableImages: false
+            ))
+            let result = try await apiClient.send(request).value
+            for item in result.items ?? [] {
+                if let id = item.id, let value = item.userData?.isFavorite {
+                    states[id.jellyfinID] = value
+                }
+            }
+        }
+        return states
+    }
 
     func setFavourite(itemId: String?, isFavorite: Bool) async throws {
         let userId = try requireUserId()

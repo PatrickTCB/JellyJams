@@ -75,6 +75,7 @@ struct JellyJamsApp: App {
         WindowGroup {
             RootContainerView()
                 .environment(services.session)
+                .environment(services.updates)
                 .environment(services.player)
                 .environment(services.player.clock)
                 .environment(services.playerPresentation)
@@ -90,8 +91,9 @@ struct JellyJamsApp: App {
                 .environment(services.playbackRouter)
                 .environment(services.handover)
                 .environment(services.linkRouter)
-                .onChange(of: scenePhase, initial: true) { _, phase in
+                .onChange(of: scenePhase, initial: true) { previous, phase in
                     services.handover.isForeground = phase == .active
+                    if phase == .active, previous != .active { services.updates.retryIfNeeded() }
                 }
                 #if os(macOS)
                 .frame(minWidth: 400, minHeight: 300)

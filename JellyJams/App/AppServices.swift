@@ -33,11 +33,13 @@ final class AppServices {
     let playbackRouter: PlaybackRouter
     let handover: HandoverService
     let linkRouter: LinkRouter
+    let updates: JellyfinUpdates
 
     /// The signed-in state the graph was last wired for, so wiring re-runs on
     /// every transition but never twice for the same state.
     private var lastWiredSignedIn: Bool?
     private weak var lastWiredClient: JellyfinService?
+    private var lastWiredUser: SessionStore.StoredUser?
 
     private init() {
         // The player UI follows whichever playback is active — the local
@@ -49,14 +51,21 @@ final class AppServices {
         // Links read the session as it stands when one arrives, so the router
         // holds the store itself rather than a client wired per sign-in.
         linkRouter = LinkRouter(session: session, playbackRouter: playbackRouter)
+        updates = JellyfinUpdates(
+            session: session, cache: libraryCache, favourites: favourites,
+            playlists: playlistStore, downloads: downloads
+        )
 
         // Wiring follows the signed-in state wherever it changes, including
         // sign-in and sign-out that happen with no UI on screen. A change
         // arrives once it has landed — a sign-in's client and user together —
         // and the observation, like the graph, lasts as long as the process.
         Task { [weak self, session] in
-            for await (client, user) in Observations({ (session.client, session.currentUser) }) {
+            for await (client, user, interruption) in Observations({
+                (session.client, session.currentUser, session.serverInterruption)
+            }) {
                 self?.wire(client: client, user: user)
+                self?.player.setServerUnavailable(interruption != nil)
             }
         }
 
@@ -78,7 +87,10 @@ final class AppServices {
                     // A task of its own, so a later update cancels only the
                     // wait above, never a ping already under way: a cancelled
                     // ping comes back as the server being unreachable.
-                    Task { await session.checkServerReachability() }
+                    Task { [weak self] in
+                        await session.checkServerReachability()
+                        if session.serverReachable { self?.updates.retryIfNeeded() }
+                    }
                 }
             }
         }
@@ -142,25 +154,35 @@ final class AppServices {
     /// state standing, or every relaunch would be a reset.
     private func wire(client: JellyfinService?, user: SessionStore.StoredUser?) {
         let signedIn = client != nil && user != nil
-        guard lastWiredSignedIn != signedIn || lastWiredClient !== client else { return }
+        let newSession = lastWiredSignedIn != signedIn || lastWiredClient !== client
+        guard newSession || lastWiredUser != user else { return }
         let isSigningOut = lastWiredSignedIn == true && !signedIn
+        let playbackChanged = newSession || (lastWiredUser?.policy?.isBrowseOnly == true) != (user?.policy?.isBrowseOnly == true)
+        let limitChanged = lastWiredUser?.policy?.remoteBitrateLimit != user?.policy?.remoteBitrateLimit
         lastWiredSignedIn = signedIn
         lastWiredClient = client
+        lastWiredUser = user
+        updates.configure(client: signedIn ? client : nil)
 
-        player.configure(downloads: downloads)
-        player.configure(preferences: preferences)
-        player.configure(queueExtender: queueExtender)
+        if newSession {
+            player.configure(downloads: downloads)
+            player.configure(preferences: preferences)
+            player.configure(queueExtender: queueExtender)
+        }
         #if os(iOS)
         CarPlayController.shared.configure(session: session, player: player, downloads: downloads, pinnedItems: pinnedItems, handover: handover)
         #endif
 
         if signedIn {
-            player.configure(client: client)
-            player.configure(favourites: favourites)
             let playbackClient = session.isBrowseOnly ? nil : client
-            if session.isBrowseOnly { playerPresentation.isShowingPlayer = false }
-            handover.configure(client: playbackClient, user: user, deviceInfo: session.deviceInfo)
+            if playbackChanged {
+                player.configure(client: client)
+                player.configure(favourites: favourites)
+                if session.isBrowseOnly { playerPresentation.isShowingPlayer = false }
+                handover.configure(client: playbackClient, user: user, deviceInfo: session.deviceInfo)
+            }
             downloads.configure(client: client)
+            guard newSession || playbackChanged || limitChanged else { return }
             playlistStore.configure(client: client)
             favourites.configure(client: client)
             pinnedItems.configure(accountKey: user.map(Self.accountKey(for:)))
@@ -174,7 +196,7 @@ final class AppServices {
             Task {
                 await session.checkServerReachability()
                 guard session.client === client else { return }
-                player.restorePlaybackState()
+                if newSession { player.restorePlaybackState() }
                 #if os(iOS) || os(tvOS)
                 // Classic Siri's app selection weighs the published library
                 // context; refresh it now there is a library to describe.

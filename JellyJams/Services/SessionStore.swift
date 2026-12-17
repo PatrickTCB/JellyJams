@@ -35,13 +35,16 @@ final class SessionStore {
         }
     }
 
+    enum ServerInterruption { case restarting, shuttingDown }
+
     private(set) var client: JellyfinService?
     private(set) var currentUser: StoredUser?
     private(set) var isRestoring = true
     private(set) var errorMessage: String?
     private(set) var serverReachable: Bool = true
-    /// A fresh sign-in raises this once. Restoring the saved user still
-    /// enforces their policy without repeating the login notice.
+    private(set) var serverInterruption: ServerInterruption?
+    /// Raised on a fresh sign-in or a newly imposed restriction. Restoring
+    /// an existing restriction does not repeat the notice.
     var isShowingBrowseOnlyNotice = false
 
     /// Identifies this device to the server. Generated once at launch —
@@ -57,13 +60,16 @@ final class SessionStore {
     /// cadence Jellyfin clients poll at; tests shrink it so a flow runs at
     /// full speed.
     private let quickConnectPollInterval: Duration
+    private let serverRecoveryDelay: Duration
 
     init(
         sessionConfiguration: URLSessionConfiguration? = nil,
-        quickConnectPollInterval: Duration = .seconds(5)
+        quickConnectPollInterval: Duration = .seconds(5),
+        serverRecoveryDelay: Duration = .seconds(2)
     ) {
         self.sessionConfiguration = sessionConfiguration
         self.quickConnectPollInterval = quickConnectPollInterval
+        self.serverRecoveryDelay = serverRecoveryDelay
     }
 
     /// Takes a freshly generated device identity, as a fresh install would
@@ -78,8 +84,8 @@ final class SessionStore {
     private let userDefaultsKey = "jellyjams.currentUser"
 
     var isSignedIn: Bool { client != nil && currentUser != nil }
-    var isBrowseOnly: Bool { client?.policy.isBrowseOnly == true }
-    var canDownload: Bool { client?.policy.canDownload == true }
+    var isBrowseOnly: Bool { currentUser?.policy?.isBrowseOnly == true }
+    var canDownload: Bool { isSignedIn && currentUser?.policy?.canDownload != false }
 
     /// The gateway the UI's library reads go through. It exists whether
     /// or not a user is signed in — reads made while signed out throw
@@ -92,18 +98,76 @@ final class SessionStore {
     /// network changes mid-ping, and a ping sent on the network the device
     /// just left can time out *after* the new network's ping succeeded.
     @ObservationIgnored private var latestReachabilityCheck = UUID()
+    @ObservationIgnored private var serverRecovery: Task<Void, Never>?
 
     /// Pings the signed-in server. Many servers are only reachable on the
     /// home network, so this answers "online" for the server, not the device.
     /// Only the newest check's answer is kept.
     func checkServerReachability() async {
+        guard !Task.isCancelled, let client else { return }
         let check = UUID()
         latestReachabilityCheck = check
-        let client = self.client
-        let status = await client?.connectionStatus()
-        guard check == latestReachabilityCheck, client === self.client else { return }
-        client?.isInServerNetwork = status?.isInNetwork == true
-        serverReachable = status?.reachable == true
+        let status = await client.connectionStatus()
+        guard !Task.isCancelled, check == latestReachabilityCheck, client === self.client else { return }
+        client.isInServerNetwork = status.isInNetwork
+        serverReachable = status.reachable
+        if serverReachable { endInterruption() }
+    }
+
+    /// A ping sent before the announcement may still succeed as the server
+    /// goes down. Give it time to stop, then check HTTP independently of the
+    /// socket: a proxy can block upgrades even after Jellyfin is back online.
+    func serverWillStop(_ reason: ServerInterruption) {
+        guard let client else { return }
+        latestReachabilityCheck = UUID()
+        serverInterruption = reason
+        serverReachable = false
+        client.isInServerNetwork = false
+        serverRecovery?.cancel()
+        serverRecovery = Task { [weak self, serverRecoveryDelay] in
+            var delay = serverRecoveryDelay
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: delay) } catch { return }
+                guard let self, self.client === client, serverInterruption != nil else { return }
+                await checkServerReachability()
+                delay = min(delay * 2, .seconds(60))
+            }
+        }
+    }
+
+    private func endInterruption() {
+        serverRecovery?.cancel()
+        serverRecovery = nil
+        serverInterruption = nil
+    }
+
+    // MARK: - Account notifications
+
+    /// A UserUpdated payload can omit fields. A missing policy must never
+    /// lift a known restriction while a fresh /Users/Me is being fetched.
+    func updateCurrentUser(_ dto: JellyfinAPI.UserDto, from source: JellyfinService) {
+        guard client === source, var user = currentUser, dto.id?.jellyfinID == user.id.jellyfinID else { return }
+        let wasBrowseOnly = isBrowseOnly
+        if let name = dto.name, !name.isEmpty { user.name = name }
+        if let serverName = dto.serverName, !serverName.isEmpty { user.serverName = serverName }
+        if let policy = dto.policy { user.policy = UserMediaPolicy(policy) }
+        guard user != currentUser else { return }
+
+        source.updatePolicy(user.policy)
+        currentUser = user
+        if isBrowseOnly != wasBrowseOnly { isShowingBrowseOnlyNotice = isBrowseOnly }
+        do {
+            UserDefaults.standard.set(try JSONEncoder().encode(user), forKey: userDefaultsKey)
+        } catch {
+            errorMessage = error.userFacingMessage
+        }
+    }
+
+    func userDeleted(_ id: String, from source: JellyfinService) {
+        guard client === source, let user = currentUser, id.jellyfinID == user.id.jellyfinID else { return }
+        // The account no longer exists, so there is no session to log out
+        // remotely. The ordinary sign-out wiring handles the local reset.
+        clearSession(message: "Your Jellyfin account “\(user.name)” has been removed from \(user.serverURL.absoluteString). You’ve been signed out.")
     }
     
     // MARK: - Restore
@@ -292,10 +356,25 @@ final class SessionStore {
         errorMessage = nil
         client = authenticatedClient
         currentUser = user
+        latestReachabilityCheck = UUID()
+        endInterruption()
+        serverReachable = true
         isShowingBrowseOnlyNotice = isBrowseOnly
     }
 
     func signOut() {
+        let clientToLogout = client
+        clearSession()
+        Task {
+            do {
+                try await clientToLogout?.logout()
+            } catch {
+                sessionLogger.error("Could not invalidate signed-out session: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+
+    private func clearSession(message: String? = nil) {
         var keychainError: String?
         do {
             if let userId = currentUser?.id {
@@ -305,18 +384,16 @@ final class SessionStore {
             keychainError = "You were signed out locally, but the saved token could not be removed. \(error.userFacingMessage)"
         }
 
-        let clientToLogout = client
         UserDefaults.standard.removeObject(forKey: userDefaultsKey)
         client = nil
         currentUser = nil
+        latestReachabilityCheck = UUID()
+        endInterruption()
         isShowingBrowseOnlyNotice = false
-        errorMessage = keychainError
-        Task {
-            do {
-                try await clientToLogout?.logout()
-            } catch {
-                sessionLogger.error("Could not invalidate signed-out session: \(error.localizedDescription, privacy: .public)")
-            }
+        if let message, let keychainError {
+            errorMessage = "\(message) \(keychainError)"
+        } else {
+            errorMessage = message ?? keychainError
         }
     }
 
