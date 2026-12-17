@@ -5,6 +5,8 @@ import Observation
 /// navigate to it. Owned by ``AppServices`` and fed by `onOpenURL` on
 /// ``RootContainerView``; the signed-in session is checked at open time, so
 /// a link that arrives while signed out reports that rather than vanishing.
+/// In-app jumps to a library page (``PlayerView``'s artwork and artist
+/// credit) stage through ``navigate(to:)`` directly, with no link to resolve.
 ///
 /// A navigation is staged as ``pendingNavigation`` rather than pushed here:
 /// each library tab owns its own ``LibraryNavigator``, so the shell switches
@@ -110,7 +112,9 @@ final class LinkRouter {
     /// Stages the item for its section's stack. A song opens its album —
     /// the stub carries the id the album page loads by, the same way every
     /// other pushed stub does (see ``BaseItemDto/albumNavigationItem``).
-    private func navigate(to item: BaseItemDto) {
+    /// Also the entry point for in-app navigations (``PlayerView``), which
+    /// pass an item already in hand rather than a link to resolve.
+    func navigate(to item: BaseItemDto) {
         switch item.itemType {
         case .audio:
             guard let album = item.albumNavigationItem else {

@@ -13,6 +13,7 @@ struct PlayerView: View {
     @Environment(PlaybackRouter.self) private var playbackRouter
     @Environment(HandoverService.self) private var handover
     @Environment(DownloadStore.self) private var downloads
+    @Environment(LinkRouter.self) private var linkRouter
     @Environment(\.dismiss) private var dismiss
 
     /// The playback being rendered: this device's own, or the remote session
@@ -46,10 +47,7 @@ struct PlayerView: View {
         HStack(spacing: 24) {
             Spacer(minLength: 0)
 
-            let currentItem = surface.currentItem
-            // A downloaded track's cover comes from disk, never from the server.
-            let localArtworkURL = currentItem.flatMap(downloads.localArtworkURL(for:))
-            ArtworkImage(url: currentItem.flatMap { session.library.artworkURL(for: $0, size: 800) }, localURL: localArtworkURL, cornerRadius: 12)
+            artwork(for: surface.currentItem)
                 .frame(maxWidth: 720, maxHeight: 720)
                 .shadow(color: .black.opacity(0.25), radius: 16, y: 8)
                 .padding(.horizontal)
@@ -60,9 +58,7 @@ struct PlayerView: View {
                     .font(.title2.bold())
                     .lineLimit(2)
                     .multilineTextAlignment(.center)
-                if let artist = surface.currentItem?.subtitleArtist {
-                    Text(artist).font(.title3).foregroundStyle(.secondary).lineLimit(1)
-                }
+                artistCredit(for: surface.currentItem)
                 if surface.isRemote, let device = handover.monitor?.device {
                     Text("Playing on \(device.name)")
                         .font(.caption)
@@ -92,10 +88,7 @@ struct PlayerView: View {
             handle
             Spacer(minLength: 0)
 
-            let currentItem = surface.currentItem
-            // A downloaded track's cover comes from disk, never from the server.
-            let localArtworkURL = currentItem.flatMap(downloads.localArtworkURL(for:))
-            ArtworkImage(url: currentItem.flatMap { session.library.artworkURL(for: $0, size: 800) }, localURL: localArtworkURL, cornerRadius: 12)
+            artwork(for: surface.currentItem)
                 .frame(maxWidth: 420, maxHeight: 420)
                 .shadow(color: .black.opacity(0.25), radius: 16, y: 8)
                 .padding(.horizontal)
@@ -105,9 +98,7 @@ struct PlayerView: View {
                     .font(.title2.bold())
                     .lineLimit(2)
                     .multilineTextAlignment(.center)
-                if let artist = surface.currentItem?.subtitleArtist {
-                    Text(artist).font(.title3).foregroundStyle(.secondary).lineLimit(1)
-                }
+                artistCredit(for: surface.currentItem)
                 if surface.isRemote, let device = handover.monitor?.device {
                     Text("Playing on \(device.name)")
                         .font(.caption)
@@ -127,6 +118,44 @@ struct PlayerView: View {
         .frame(minWidth: 360, minHeight: 520)
         .clearsInitialKeyboardFocus()
         #endif
+    }
+
+    /// The cover, tappable when the track belongs to an album: it opens that
+    /// album's page — even when the queue came from a playlist or a mix —
+    /// through ``open(_:)``. A track with no album leaves the cover plain.
+    @ViewBuilder private func artwork(for item: BaseItemDto?) -> some View {
+        // A downloaded track's cover comes from disk, never from the server.
+        let localArtworkURL = item.flatMap(downloads.localArtworkURL(for:))
+        let image = ArtworkImage(url: item.flatMap { session.library.artworkURL(for: $0, size: 800) }, localURL: localArtworkURL, cornerRadius: 12)
+        if let album = item?.albumNavigationItem {
+            Button { open(album) } label: { image }
+                .buttonStyle(.plain)
+        } else {
+            image
+        }
+    }
+
+    /// The artist credit, tappable when the track names an artist with an id
+    /// to route on: it opens that artist's page — the first credited artist
+    /// when there are several (see ``BaseItemDto/artistNavigationItem``).
+    @ViewBuilder private func artistCredit(for item: BaseItemDto?) -> some View {
+        if let artist = item?.subtitleArtist {
+            let label = Text(artist).font(.title3).foregroundStyle(.secondary).lineLimit(1)
+            if let artistItem = item?.artistNavigationItem {
+                Button { open(artistItem) } label: { label }
+                    .buttonStyle(.plain)
+            } else {
+                label
+            }
+        }
+    }
+
+    /// Stages the push through the link router — the shell switches to the
+    /// tab hosting the item's section and that tab's stack pushes it — then
+    /// dismisses the player so the page is what's left on screen.
+    private func open(_ item: BaseItemDto) {
+        linkRouter.navigate(to: item)
+        dismiss()
     }
 
     private var handle: some View {
