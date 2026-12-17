@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SearchView: View {
     @Environment(SessionStore.self) private var session
+    @Environment(LibraryCache.self) private var cache
     @Environment(PlaybackRouter.self) private var playbackRouter
     @Environment(PreferencesStore.self) private var preferences
 
@@ -157,7 +158,7 @@ struct SearchView: View {
         .navigationTitle("Search")
         .searchable(text: $query, prompt: "Artists, albums, songs, genres")
         .overlay { overlay }
-        .task(id: query) { await runSearch() }
+        .task(id: cache.loadKey(query)) { await runSearch() }
     }
 
     @ViewBuilder private var overlay: some View {

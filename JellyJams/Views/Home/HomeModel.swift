@@ -41,15 +41,30 @@ final class HomeModel {
     private(set) var latest = Latest()
     private(set) var mixtapes: [BaseItemDto] = []
     private(set) var recentHeading = RecentMusicHeading.random()
+    @ObservationIgnored private var historyRequest = UUID()
+
+    /// A listen on another device only changes the most-played row, not the
+    /// pins, new releases or mixtapes.
+    func refreshHistory(using library: LibraryRepository) async {
+        let request = UUID()
+        historyRequest = request
+        if let albums = try? await library.mostPlayedAlbums(limit: Self.latestLimit),
+           historyRequest == request, !Task.isCancelled {
+            latest.topAlbums = albums
+        }
+    }
 
     /// Reloads every section, keeping the last good data when a request fails:
     /// a home screen with one stale row is better than a home screen with an
     /// error in the middle of it.
     func reload(using library: LibraryRepository, preferences: PreferencesStore) async {
         recentHeading = RecentMusicHeading.random(excluding: recentHeading)
-        if let loaded = try? await fetchLatest(using: library) {
-            latest = loaded
+        async let history: Void = refreshHistory(using: library)
+        if let albums = try? await library.latestItems(.albums, limit: Self.latestLimit), !Task.isCancelled {
+            latest.recentAlbums = albums
         }
+        await history
+        guard !Task.isCancelled else { return }
         if let filter = preferences.playlistNameFilter(for: .mixtapePlaylists) {
             if let loaded = try? await library.mixtapes(nameFilter: filter, limit: Self.mixtapeLimit) {
                 mixtapes = loaded
@@ -57,11 +72,5 @@ final class HomeModel {
         } else {
             mixtapes = []
         }
-    }
-
-    private func fetchLatest(using library: LibraryRepository) async throws -> Latest {
-        async let recentAlbums = library.latestItems(.albums, limit: Self.latestLimit)
-        async let topAlbums = library.mostPlayedAlbums(limit: Self.latestLimit)
-        return try await Latest(recentAlbums: recentAlbums, topAlbums: topAlbums)
     }
 }
