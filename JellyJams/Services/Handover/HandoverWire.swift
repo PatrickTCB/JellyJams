@@ -57,8 +57,10 @@ struct HandoverSnapshot: Codable, Sendable, Equatable {
     var listenId: UUID? = nil
     var source: HandoverSource?
     /// The current track's title and artist, for the handover menu's
-    /// preview line. Authenticated peers only — never TXT, which the whole
-    /// LAN can read.
+    /// preview line. Never TXT, which the whole LAN can read: while the
+    /// source keeps control to its own account these answer authenticated
+    /// same-user peers only; a source that has opened control to the network
+    /// answers any peer.
     var currentTitle: String?
     var currentArtist: String?
 }

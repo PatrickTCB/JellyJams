@@ -11,6 +11,11 @@ struct HandoverDevice: Identifiable, Equatable, Sendable {
     let id: String
     let name: String
     let deviceClass: String
+    /// The account the device is signed into (`fpu` in its TXT), as an MD5
+    /// of the user id. A controller compares it against its own: the
+    /// same-user handover ("Move playback session here") is offered only
+    /// when they match. Nil from a device built before the split.
+    var userFingerprint: String? = nil
     /// The listen the device is advertising (`sid` in its TXT): the id a
     /// controller remembers to resume following after a relaunch. Nil from
     /// a device built before listens advertised their identity.
@@ -33,13 +38,14 @@ struct HandoverDevice: Identifiable, Equatable, Sendable {
 }
 
 /// The session this device was last following, persisted so the next launch
-/// can resume it: which account it belonged to (the same fingerprint the
-/// browse filters on), which device advertised it, and which listen. The
-/// listen id is the source's `listenId` as its TXT published it — stable
-/// across the source's track advances, so a resume lands on the same listen
-/// even an hour and twenty tracks later.
+/// can resume it: which account it belonged to (the same server and user
+/// fingerprints the browse filters on), which device advertised it, and
+/// which listen. The listen id is the source's `listenId` as its TXT
+/// published it — stable across the source's track advances, so a resume
+/// lands on the same listen even an hour and twenty tracks later.
 struct RememberedMonitor: Codable, Equatable, Sendable {
-    let fingerprint: String
+    let serverFingerprint: String
+    let userFingerprint: String
     let instanceId: String
     let listenId: String
 }
@@ -132,7 +138,8 @@ final class HandoverService {
     @ObservationIgnored private weak var preferences: PreferencesStore?
     @ObservationIgnored private var client: JellyfinService?
     @ObservationIgnored private var userId: String?
-    @ObservationIgnored private var fingerprint: String?
+    @ObservationIgnored private var serverFingerprint: String?
+    @ObservationIgnored private var userFingerprint: String?
     @ObservationIgnored private var instanceId: String?
     @ObservationIgnored private var authenticator: HandoverAuthenticator?
     @ObservationIgnored private(set) var server: HandoverHTTPServer?
@@ -244,12 +251,14 @@ final class HandoverService {
     /// A device that advertises no listen id (an older build) leaves nothing
     /// to match against — and supersedes whatever was remembered before.
     private func rememberMonitor(for device: HandoverDevice) {
-        guard let fingerprint, let sessionId = device.sessionId, !sessionId.isEmpty else {
+        guard let serverFingerprint, let userFingerprint,
+              let sessionId = device.sessionId, !sessionId.isEmpty else {
             forgetRememberedMonitor()
             return
         }
         let record = RememberedMonitor(
-            fingerprint: fingerprint,
+            serverFingerprint: serverFingerprint,
+            userFingerprint: userFingerprint,
             instanceId: device.id,
             listenId: sessionId
         )
@@ -271,10 +280,11 @@ final class HandoverService {
     /// itself is armed by the foreground, so a background launch (a Siri
     /// intent) keeps the memory until the user actually opens the app.
     private func loadRememberedMonitor() {
-        guard let fingerprint, let instanceId,
+        guard let serverFingerprint, let userFingerprint, let instanceId,
               let data = defaults.data(forKey: Self.monitorKey),
               let record = try? JSONDecoder().decode(RememberedMonitor.self, from: data),
-              record.fingerprint == fingerprint,
+              record.serverFingerprint == serverFingerprint,
+              record.userFingerprint == userFingerprint,
               record.instanceId != instanceId,
               !record.listenId.isEmpty,
               HandoverKeys.configured != nil
@@ -374,7 +384,9 @@ final class HandoverService {
         nameObservation?.cancel()
         nameObservation = Task { [weak self, weak preferences] in
             guard let preferences else { return }
-            for await _ in Observations({ preferences.handoverDeviceName }).dropFirst() {
+            // Both advertise-affecting preferences: the name peers list, and
+            // the open flag that decides who may control this device.
+            for await _ in Observations({ (preferences.handoverDeviceName, preferences.allowsNetworkControl) }).dropFirst() {
                 self?.reconcileAdvertising()
             }
         }
@@ -399,7 +411,8 @@ final class HandoverService {
         self.client = client
         self.userId = user?.id
         self.instanceId = deviceInfo.deviceId
-        self.fingerprint = user.map { HandoverIdentity.fingerprint(userId: $0.id, serverId: $0.serverId) }
+        self.serverFingerprint = user.map { HandoverIdentity.serverFingerprint(serverId: $0.serverId) }
+        self.userFingerprint = user.map { HandoverIdentity.userFingerprint(userId: $0.id) }
         self.authenticator = client.map { client in
             HandoverAuthenticator { token in try await client.userId(forToken: token) }
         }
@@ -448,12 +461,21 @@ final class HandoverService {
         forgetRememberedMonitor()
     }
 
+    /// Whether the monitored session may be moved here: the handover
+    /// (takeover) stays limited to the same user even while the source has
+    /// opened control to the network, so another account's device offers
+    /// no move at all — the player hides the button on this.
+    var canMovePlaybackHere: Bool {
+        guard let monitor, let userFingerprint else { return false }
+        return monitor.device.userFingerprint == userFingerprint
+    }
+
     /// "Move playback session here": the source answers its exact position
     /// and pauses; this device adopts the listen and becomes the player. A
     /// listen that can't land here leaves this device following the source,
     /// which is put back to playing if it was.
     func movePlaybackHere() {
-        guard let monitor, let player else { return }
+        guard let monitor, let player, canMovePlaybackHere else { return }
         Task {
             guard let snapshot = await monitor.takeOver() else { return }
             let landed = await adopt(snapshot, into: player)
@@ -497,12 +519,16 @@ final class HandoverService {
     /// source that paused to hand over a listen that then couldn't land
     /// here is put back to playing.
     func continueHandoff(_ payload: PlaybackHandoff.HandoverPayload) async -> Bool {
-        handoverLogger.notice("[Handoff] continueHandoff: payload fp=\(payload.fingerprint, privacy: .public) instance=\(payload.instance, privacy: .public); local fp=\(self.fingerprint ?? "nil", privacy: .public) instance=\(self.instanceId ?? "nil", privacy: .public)")
-        guard let fingerprint, payload.fingerprint == fingerprint,
+        handoverLogger.notice("[Handoff] continueHandoff: payload fps=\(payload.serverFingerprint, privacy: .public) fpu=\(payload.userFingerprint, privacy: .public) instance=\(payload.instance, privacy: .public); local fps=\(self.serverFingerprint ?? "nil", privacy: .public) fpu=\(self.userFingerprint ?? "nil", privacy: .public) instance=\(self.instanceId ?? "nil", privacy: .public)")
+        // The handover is same-user only, open flag or not: both the server
+        // and the account must match before any discovery or network call.
+        guard let serverFingerprint, let userFingerprint,
+              payload.serverFingerprint == serverFingerprint,
+              payload.userFingerprint == userFingerprint,
               let client, let token = client.credentials?.token, let player,
               HandoverKeys.configured != nil
         else {
-            handoverLogger.error("[Handoff] Precondition failed: fingerprintMatch=\(payload.fingerprint == self.fingerprint, privacy: .public) client=\(self.client != nil, privacy: .public) token=\(self.client?.credentials?.token != nil, privacy: .public) player=\(self.player != nil, privacy: .public) keys=\(HandoverKeys.configured != nil, privacy: .public)")
+            handoverLogger.error("[Handoff] Precondition failed: serverMatch=\(payload.serverFingerprint == self.serverFingerprint, privacy: .public) userMatch=\(payload.userFingerprint == self.userFingerprint, privacy: .public) client=\(self.client != nil, privacy: .public) token=\(self.client?.credentials?.token != nil, privacy: .public) player=\(self.player != nil, privacy: .public) keys=\(HandoverKeys.configured != nil, privacy: .public)")
             return false
         }
         // The continuation arrives as the app foregrounds; make sure the
@@ -695,7 +721,13 @@ final class HandoverService {
 
     private func currentTXT() -> NWTXTRecord {
         NWTXTRecord([
-            "fp": fingerprint ?? "",
+            "fps": serverFingerprint ?? "",
+            "fpu": userFingerprint ?? "",
+            // Whether any user on the same server may control this device:
+            // peers browse it to decide visibility, and the API relaxes its
+            // session and control routes to match. The handover (takeover)
+            // stays same-user regardless.
+            "open": String(preferences?.allowsNetworkControl ?? false),
             "cls": HandoverIdentity.deviceClass,
             "name": effectiveDeviceName,
             "instance": instanceId ?? "",
@@ -741,20 +773,23 @@ final class HandoverService {
     }
 
     private func applyBrowseResults(_ results: Set<NWBrowser.Result>) {
-        guard let fingerprint, let instanceId else {
+        guard let serverFingerprint, let userFingerprint, let instanceId else {
             discoveredDevices = []
             return
         }
         var found: [HandoverDevice] = []
         for result in results {
             if case .bonjour(let txt) = result.metadata {
-                handoverLogger.notice("[Handoff] Browse result \(String(describing: result.endpoint), privacy: .public): fp=\(txt["fp"] ?? "nil", privacy: .public) instance=\(txt["instance"] ?? "nil", privacy: .public) v=\(txt["v"] ?? "nil", privacy: .public) (local fp=\(fingerprint, privacy: .public) v=\(HandoverIdentity.protocolVersion, privacy: .public))")
+                handoverLogger.notice("[Handoff] Browse result \(String(describing: result.endpoint), privacy: .public): fps=\(txt["fps"] ?? "nil", privacy: .public) fpu=\(txt["fpu"] ?? "nil", privacy: .public) open=\(txt["open"] ?? "nil", privacy: .public) instance=\(txt["instance"] ?? "nil", privacy: .public) v=\(txt["v"] ?? "nil", privacy: .public) (local fps=\(serverFingerprint, privacy: .public) fpu=\(userFingerprint, privacy: .public) v=\(HandoverIdentity.protocolVersion, privacy: .public))")
             } else {
                 handoverLogger.notice("[Handoff] Browse result \(String(describing: result.endpoint), privacy: .public) has no TXT metadata")
             }
+            // Same server always; the same user, or a source that has opened
+            // control to every user on the network.
             guard case .service(let name, _, _, _) = result.endpoint,
                   case .bonjour(let txt) = result.metadata,
-                  txt["fp"] == fingerprint,
+                  txt["fps"] == serverFingerprint,
+                  txt["fpu"] == userFingerprint || txt["open"] == "true",
                   txt["instance"] != instanceId,
                   txt["v"] == String(HandoverIdentity.protocolVersion)
             else { continue }
@@ -764,6 +799,7 @@ final class HandoverService {
                 id: id,
                 name: txt["name"] ?? name,
                 deviceClass: txt["cls"] ?? "desktopcomputer",
+                userFingerprint: txt["fpu"].flatMap { $0.isEmpty ? nil : $0 },
                 sessionId: txt["sid"].flatMap { $0.isEmpty ? nil : $0 },
                 endpoint: result.endpoint,
                 lastActive: Date(timeIntervalSince1970: Double(txt["active"] ?? "") ?? 0),
@@ -814,30 +850,39 @@ final class HandoverService {
     private func handle(_ request: HandoverHTTPServer.Request) async -> HandoverHTTPServer.Response {
         guard let userId, let authenticator else { return .serviceUnavailable }
         guard let key = HandoverKeys.configured else { return .serviceUnavailable }
-        guard let presented = HandoverHTTPServer.credential(fromAuthorization: request.headers["authorization"]) else {
-            return .unauthorized
-        }
-        // Unseal first, verify second: a credential this build cannot read
-        // is a build-skew story, answered with the reason the asking device
-        // can name. The token behind it still answers /Users/Me exactly as
-        // before — sealing never loosened the identity check.
-        let token: String
-        switch key.unpack(presented.packed, claiming: presented.keyVersion) {
-        case .failure(let reason):
-            handoverLogger.error("[Handoff] Rejected \(request.method, privacy: .public) \(request.path, privacy: .public): cannot unseal credential (\(String(describing: reason), privacy: .public))")
-            return .unauthorized(reason: reason)
-        case .success(let opened):
-            token = opened
-        }
-        do {
-            guard let verified = try await authenticator.userId(forToken: token), verified == userId else {
-                handoverLogger.error("[Handoff] Rejected \(request.method, privacy: .public) \(request.path, privacy: .public): token user mismatch")
+        // With control opened to the network, reading the session and
+        // applying control commands ask for no credential at all — any peer
+        // on the LAN may steer. The handover (takeover) is never opened: it
+        // moves the listen to the asking device, so it stays same-user.
+        let openRoute = (preferences?.allowsNetworkControl ?? false)
+            && ((request.method == "GET" && request.path == "/session")
+                || (request.method == "POST" && request.path == "/control"))
+        if !openRoute {
+            guard let presented = HandoverHTTPServer.credential(fromAuthorization: request.headers["authorization"]) else {
                 return .unauthorized
             }
-        } catch {
-            handoverLogger.error("[Handoff] Rejected \(request.method, privacy: .public) \(request.path, privacy: .public): verify failed \(String(describing: error), privacy: .public)")
-            // The verifying server could not be reached: fail closed.
-            return .serviceUnavailable
+            // Unseal first, verify second: a credential this build cannot read
+            // is a build-skew story, answered with the reason the asking device
+            // can name. The token behind it still answers /Users/Me exactly as
+            // before — sealing never loosened the identity check.
+            let token: String
+            switch key.unpack(presented.packed, claiming: presented.keyVersion) {
+            case .failure(let reason):
+                handoverLogger.error("[Handoff] Rejected \(request.method, privacy: .public) \(request.path, privacy: .public): cannot unseal credential (\(String(describing: reason), privacy: .public))")
+                return .unauthorized(reason: reason)
+            case .success(let opened):
+                token = opened
+            }
+            do {
+                guard let verified = try await authenticator.userId(forToken: token), verified == userId else {
+                    handoverLogger.error("[Handoff] Rejected \(request.method, privacy: .public) \(request.path, privacy: .public): token user mismatch")
+                    return .unauthorized
+                }
+            } catch {
+                handoverLogger.error("[Handoff] Rejected \(request.method, privacy: .public) \(request.path, privacy: .public): verify failed \(String(describing: error), privacy: .public)")
+                // The verifying server could not be reached: fail closed.
+                return .serviceUnavailable
+            }
         }
         switch (request.method, request.path) {
         case ("GET", "/session"):

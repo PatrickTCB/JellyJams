@@ -4,7 +4,7 @@ import Foundation
 /// The Handoff contract for "move this listen to another device".
 ///
 /// While music plays, the app publishes an ``NSUserActivity`` carrying its
-/// handover identity — the account+server fingerprint and this install's id.
+/// handover identity — the server and user fingerprints and this install's id.
 /// Another device signed into the same account sees the Now Playing card;
 /// tapping it delivers the activity here, and this device finds the source
 /// on the LAN and adopts its live session over `POST /takeover`.
@@ -28,16 +28,19 @@ enum PlaybackHandoff {
     private static let itemIDKey = "itemID"
     private static let itemTypeKey = "itemType"
     private static let itemNameKey = "itemName"
-    private static let fingerprintKey = "handoverFingerprint"
+    private static let serverFingerprintKey = "handoverServerFingerprint"
+    private static let userFingerprintKey = "handoverUserFingerprint"
     private static let instanceKey = "handoverInstance"
 
     /// The source device's handover identity, carried alongside the anchored
     /// item so a continuation can find the live session on the LAN and adopt
     /// it rather than merely opening the item. Tiny by design — just the
-    /// account+server fingerprint and the source's install id, never the
-    /// queue.
+    /// server and user fingerprints and the source's install id, never the
+    /// queue. Both must match the receiver: the handover is same-user only,
+    /// whatever the source's open-to-network setting says.
     struct HandoverPayload: Equatable, Sendable {
-        let fingerprint: String
+        let serverFingerprint: String
+        let userFingerprint: String
         let instance: String
     }
 
@@ -74,21 +77,28 @@ enum PlaybackHandoff {
             activity.title = nil
         }
         if let handover {
-            info[fingerprintKey] = handover.fingerprint
+            info[serverFingerprintKey] = handover.serverFingerprint
+            info[userFingerprintKey] = handover.userFingerprint
             info[instanceKey] = handover.instance
         }
         activity.userInfo = info
     }
 
     /// The source identity a delivered activity carries, or nil when it
-    /// predates handover (or came from a build without it) — no takeover is
-    /// possible from such an activity, so the app just opens where it opens.
+    /// predates handover (or came from a build without it, including the
+    /// single-fingerprint builds) — no takeover is possible from such an
+    /// activity, so the app just opens where it opens.
     static func handoverPayload(from activity: NSUserActivity) -> HandoverPayload? {
         guard let info = activity.userInfo,
-              let fingerprint = info[fingerprintKey] as? String, !fingerprint.isEmpty,
+              let serverFingerprint = info[serverFingerprintKey] as? String, !serverFingerprint.isEmpty,
+              let userFingerprint = info[userFingerprintKey] as? String, !userFingerprint.isEmpty,
               let instance = info[instanceKey] as? String, !instance.isEmpty
         else { return nil }
-        return HandoverPayload(fingerprint: fingerprint, instance: instance)
+        return HandoverPayload(
+            serverFingerprint: serverFingerprint,
+            userFingerprint: userFingerprint,
+            instance: instance
+        )
     }
 }
 #endif

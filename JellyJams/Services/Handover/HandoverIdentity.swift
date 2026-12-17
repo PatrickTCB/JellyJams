@@ -5,16 +5,18 @@ import UIKit
 #endif
 
 /// The identity a Jelly Jams client presents to other devices on the LAN:
-/// which account and server it belongs to (the fingerprint), what kind of
-/// device it is, and what it is called.
+/// which server and account it belongs to (the two fingerprints), what kind
+/// of device it is, and what it is called.
 ///
-/// The fingerprint scopes discovery, not security: it is the MD5 of the
-/// signed-in user id plus the Jellyfin server id (`Id` from
-/// `/System/Info/Public`), so two devices meet whenever they are signed into
-/// the same user on the same server — across Apple IDs and regardless of the
-/// address each device used to reach it (`localhost`, LAN IP, `.local`, etc.),
-/// but never across Jellyfin users or servers. Authentication is a separate
-/// check (the presented access token, verified by the server).
+/// The fingerprints scope discovery, not security: `fps` is the MD5 of the
+/// Jellyfin server id (`Id` from `/System/Info/Public`) and `fpu` the MD5 of
+/// the signed-in user id, so two devices meet whenever they are signed into
+/// the same server — across Apple IDs and regardless of the address each
+/// device used to reach it (`localhost`, LAN IP, `.local`, etc.) — and see
+/// each other's sessions when they also share the user, or when the source
+/// has opened control to every user on the network (the `open` TXT flag).
+/// Authentication is a separate check (the presented access token, verified
+/// by the server), relaxed only for the routes the open flag opens.
 enum HandoverIdentity {
     /// The Bonjour service type every client advertises and browses.
     static let serviceType = "_jellyjams._tcp"
@@ -26,16 +28,32 @@ enum HandoverIdentity {
     /// on the controlled device, which an older source cannot apply. The
     /// `sid` TXT key and the snapshot's `listenId` — the launch-resume
     /// memory — are additive: an older peer ignores the key and decodes the
-    /// field as nil, so they need no bump.
-    static let protocolVersion = 3
+    /// field as nil, so they need no bump. Version 4 split the `fp` TXT key
+    /// into `fps` (server) and `fpu` (user) and added `open`: discovery now
+    /// scopes by server, with the user match required only while the source
+    /// keeps control to its own account — a split an older peer's `fp`
+    /// filter cannot read.
+    static let protocolVersion = 4
 
-    /// The account+server scope two devices must share to see each other.
-    /// Keyed by the server's own id rather than the address each client
-    /// typed, so devices reaching the same Jellyfin instance over different
-    /// hosts (e.g. `localhost` vs a LAN IP or `.local` hostname) fingerprint
-    /// identically.
-    static func fingerprint(userId: String, serverId: String) -> String {
-        let digest = Insecure.MD5.hash(data: Data("\(userId):\(serverId)".utf8))
+    /// The server scope every device on the same Jellyfin instance shares,
+    /// keyed by the server's own id rather than the address each client
+    /// typed, so devices reaching the same instance over different hosts
+    /// (e.g. `localhost` vs a LAN IP or `.local` hostname) fingerprint
+    /// identically. Published as `fps` in TXT.
+    static func serverFingerprint(serverId: String) -> String {
+        md5Hex(serverId)
+    }
+
+    /// The account scope two devices share when signed into the same
+    /// Jellyfin user. Published as `fpu` in TXT: a controller compares it
+    /// against its own to know whether the session belongs to its account —
+    /// the same-user handover (takeover) is offered only when it matches.
+    static func userFingerprint(userId: String) -> String {
+        md5Hex(userId)
+    }
+
+    private static func md5Hex(_ value: String) -> String {
+        let digest = Insecure.MD5.hash(data: Data(value.utf8))
         return digest.map { String(format: "%02x", $0) }.joined()
     }
 

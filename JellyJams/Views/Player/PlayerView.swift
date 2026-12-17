@@ -189,7 +189,10 @@ struct PlayerView: View {
     }
 
     /// Monitoring another device: the position is theirs to seek, so the bar
-    /// is greyed out and the one action offered is moving the listen here.
+    /// is greyed out and the one action offered is moving the listen here —
+    /// and only when the session belongs to this account: the handover stays
+    /// same-user even while the source has opened control to the network, so
+    /// another user's device shows no move button at all.
     /// tvOS gets a focusable button in the scrub row's place — its idiom for
     /// a control the remote can reach — with the position shown above it.
     @ViewBuilder private var remoteScrubber: some View {
@@ -198,8 +201,10 @@ struct PlayerView: View {
             ProgressView(value: clock.currentTime, total: max(clock.duration, 0.1))
                 .frame(maxWidth: .infinity)
             scrubberTimes
-            Button("Move playback session here") { handover.movePlaybackHere() }
-                .buttonStyle(.borderedProminent)
+            if handover.canMovePlaybackHere {
+                Button("Move playback session here") { handover.movePlaybackHere() }
+                    .buttonStyle(.borderedProminent)
+            }
         }
         .padding(.horizontal)
         .remoteFocusSection()
@@ -208,8 +213,10 @@ struct PlayerView: View {
             Slider(value: .constant(clock.currentTime), in: 0...max(clock.duration, 0.1))
                 .disabled(true)
             scrubberTimes
-            Button("Move playback session here") { handover.movePlaybackHere() }
-                .buttonStyle(.glass)
+            if handover.canMovePlaybackHere {
+                Button("Move playback session here") { handover.movePlaybackHere() }
+                    .buttonStyle(.glass)
+            }
         }
         .padding(.horizontal)
         .remoteFocusSection()
