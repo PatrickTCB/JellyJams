@@ -118,7 +118,7 @@ struct SettingsView: View {
             } header: {
                 Text("Library")
             } footer: {
-                Text("Suggests similar music at the foot of album and artist screens. Turning this off skips the lookup rather than hiding its results, so your server is never asked.")
+                Text("Suggests similar music at the foot of album and artist screens.")
             }
 
             Section {
@@ -135,11 +135,11 @@ struct SettingsView: View {
                     .textInputAutocapitalization(.words)
                     .autocorrectionDisabled()
                     #endif
-                Toggle("Allow all users in this network to control playback on this device", isOn: Bindable(preferences).allowsNetworkControl)
+                Toggle("Allow all users on this network to control playback on this device", isOn: Bindable(preferences).allowsNetworkControl)
             } header: {
                 Text("Handover")
             } footer: {
-                Text("The name other devices show for this one in their handover menu. Leave empty to use the system device name. Allowing network control lets anyone signed into the same Jellyfin server on this network control playback here; moving a playback session to another device stays limited to your own account.")
+                Text("The name other devices show for this one in their handover menu. Defaults to the system device name.")
             }
 
             Section {
