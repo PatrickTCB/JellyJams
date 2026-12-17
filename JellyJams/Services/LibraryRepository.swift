@@ -119,7 +119,7 @@ struct LibraryRepository: Sendable {
     /// shown. An unsplit list pages exactly as before.
     ///
     /// Deliberately no cap on the whole-list fetch: unlike ``JellyfinService``'s
-    /// `getPlaylists()`, which feeds a menu that nobody scrolls past a few
+    /// `getPlaylists()`, which feeds a picker that nobody scrolls past a few
     /// hundred entries, this response *is* the screen's content, so a limit
     /// would quietly leave mixtapes out of a large library.
     private func playlistPage(
@@ -256,18 +256,6 @@ struct LibraryRepository: Sendable {
     /// Every audio track belonging to a collection item, in playback order.
     func tracks(for item: BaseItemDto) async throws -> [BaseItemDto] {
         try await requireClient().tracks(for: item)
-    }
-
-    /// Removes entries from a playlist; entry ids come from
-    /// `BaseItemDto.playlistItemID`, not the track id.
-    func removeFromPlaylist(playlistId: String?, entryIds: [String]) async throws {
-        try await requireClient().removeFromPlaylist(playlistId: playlistId, entryIds: entryIds)
-    }
-
-    /// Moves a playlist entry to a new position; the entry id comes from
-    /// `BaseItemDto.playlistItemID`, not the track id.
-    func moveInPlaylist(playlistId: String?, entryId: String, to index: Int) async throws {
-        try await requireClient().moveItemInPlaylist(playlistId: playlistId, entryId: entryId, to: index)
     }
 
     struct ArtistOverview: Sendable, Equatable {

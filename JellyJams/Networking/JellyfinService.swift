@@ -286,6 +286,12 @@ final class JellyfinService: Sendable {
         fields: [JellyfinAPI.ItemFields]? = JellyfinService.defaultFields
     ) async throws -> BaseItemDtoQueryResult {
         let userId = try requireUserId()
+        // Playlist grids and the mixed item lookup for Home pins both offer
+        // deletion. Jellyfin reports it separately from permission to edit.
+        var fields = fields
+        if includeItemTypes == [.playlist] || (includeItemTypes == nil && ids != nil) {
+            fields?.append(.canDelete)
+        }
         let request = Paths.getItems(
             parameters: .init(
                 userID: userId,
@@ -531,8 +537,35 @@ final class JellyfinService: Sendable {
             recursive: true,
             sortBy: .sortName,
             sortOrder: .ascending,
-            limit: Self.maxPlaylists
+            limit: Self.maxPlaylists,
+            fields: [.etag]
         ).items ?? []
+    }
+
+    /// The owner isn't necessarily in the playlist's Shares. The user endpoint
+    /// accounts for ownership as well as explicit shares, and returns 404 for
+    /// someone who can only see the playlist because it's public.
+    func canEditPlaylist(playlistId: String) async throws -> Bool {
+        let userId = try requireUserId()
+        do {
+            let permission = try await apiClient.send(
+                Paths.getPlaylistUser(playlistID: playlistId, userID: userId)
+            ).value
+            return permission.canEdit == true && permission.userID?.jellyfinID == userId.jellyfinID
+        } catch APIError.unacceptableStatusCode(403), APIError.unacceptableStatusCode(404) {
+            return false
+        }
+    }
+
+    func isPlaylistPublic(playlistId: String) async throws -> Bool {
+        let playlist = try await apiClient.send(Paths.getPlaylist(playlistID: playlistId)).value
+        guard let isPublic = playlist.isOpenAccess else { throw URLError(.badServerResponse) }
+        return isPublic
+    }
+
+    /// Omit the name, entries and per-user shares so Jellyfin preserves them.
+    func setPlaylistPublic(playlistId: String, isPublic: Bool) async throws {
+        try await apiClient.send(Paths.updatePlaylist(playlistID: playlistId, .init(isPublic: isPublic)))
     }
 
     func addItemsToPlaylist(playlistId: String?, itemIds: [String]) async throws {
@@ -565,12 +598,12 @@ final class JellyfinService: Sendable {
 
     /// Creates a new audio playlist seeded with `itemIds` and returns its id.
     @discardableResult
-    func createPlaylist(name: String, itemIds: [String]) async throws -> String {
+    func createPlaylist(name: String, itemIds: [String], isPublic: Bool = false) async throws -> String {
         let userId = try requireUserId()
         let seed = Array(itemIds.prefix(Self.playlistBatchSize))
         let body = JellyfinAPI.CreatePlaylistDto(
             ids: seed.isEmpty ? nil : seed,
-            isPublic: false,
+            isPublic: isPublic,
             mediaType: .audio,
             name: name,
             userID: userId

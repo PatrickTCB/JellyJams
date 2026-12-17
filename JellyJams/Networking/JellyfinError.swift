@@ -15,6 +15,7 @@ enum JellyfinError: LocalizedError, Sendable, Equatable {
     case transcodingDisabled
     case remoteBitrateExceeded
     case emptyPlaylistName
+    case playlistReadOnly
     case emptyCollection(String)
     case emptyInstantMix(String)
     case downloadFailed(reason: String)
@@ -49,6 +50,8 @@ enum JellyfinError: LocalizedError, Sendable, Equatable {
             return "This song exceeds the remote streaming bitrate limit set by your Jellyfin server admin."
         case .emptyPlaylistName:
             return "A playlist needs a name."
+        case .playlistReadOnly:
+            return "You don’t have permission to edit this playlist."
         case .emptyCollection(let name):
             return "“\(name)” doesn’t contain any songs."
         case .emptyInstantMix(let name):
