@@ -12,10 +12,8 @@ import Observation
 /// entirely as soon as the view was rebuilt from the original snapshot (for
 /// example when a grid cell scrolled off screen and back).
 ///
-/// This store keeps the user's own changes in one dictionary keyed by item id.
-/// An entry always wins over the snapshot, so every view that asks about an
-/// item gets the same answer for as long as the session lasts, whichever
-/// request the item arrived on.
+/// Both confirmed local writes and other devices' changes override the
+/// snapshot. A pending local tap takes precedence until its request settles.
 @MainActor
 @Observable
 final class FavouriteStore {
@@ -23,10 +21,12 @@ final class FavouriteStore {
     private var overrides: [String: Bool] = [:]
     /// Items with a write in flight, so the affordance can disable itself and
     /// a second tap can't race the first.
-    private var inFlight: Set<String> = []
+    private var inFlight: [String: Bool] = [:]
     private(set) var errorMessage: String?
 
     @ObservationIgnored private var client: JellyfinService?
+    /// A tap or live update during a background read takes precedence over it.
+    @ObservationIgnored private var refreshingIDs: Set<String> = []
 
     /// Points the store at a new session, discarding the previous account's
     /// changes. Pass `nil` on sign-out.
@@ -34,21 +34,45 @@ final class FavouriteStore {
         guard client !== self.client else { return }
         self.client = client
         overrides = [:]
-        inFlight = []
+        inFlight = [:]
+        refreshingIDs = []
         errorMessage = nil
     }
 
     /// Whether `item` is currently favourited, preferring a change made this
     /// session over the snapshot the item was fetched with.
     func isFavourite(_ item: BaseItemDto) -> Bool {
-        guard let id = item.id else { return item.isFavorite }
-        return overrides[id] ?? item.isFavorite
+        guard let key = item.id?.jellyfinID else { return item.isFavorite }
+        return inFlight[key] ?? overrides[key] ?? item.isFavorite
     }
 
     /// Whether a write for `item` is still in flight.
     func isBusy(_ item: BaseItemDto) -> Bool {
         guard let id = item.id else { return false }
-        return inFlight.contains(id)
+        return inFlight[id.jellyfinID] != nil
+    }
+
+    /// Keep the latest server value behind an optimistic tap. If the write
+    /// fails, removing the pending value reveals even an intervening update.
+    func apply(_ changes: UserDataChanges) {
+        for (id, data) in changes.byID {
+            guard let value = data.isFavorite else { continue }
+            refreshingIDs.remove(id)
+            if overrides[id] != value { overrides[id] = value }
+        }
+    }
+
+    /// Reconcile missed changes without ever falling back to the stale copy
+    /// in a queue, search result or download. Failed reads are inconclusive.
+    func revalidate() async {
+        guard let client, !overrides.isEmpty else { return }
+        refreshingIDs = Set(overrides.keys).subtracting(inFlight.keys)
+        let states = try? await client.favouriteStates(for: Array(refreshingIDs))
+        guard !Task.isCancelled, self.client === client else { return }
+        for (id, value) in states ?? [:] where refreshingIDs.contains(id) && overrides[id] != value {
+            overrides[id] = value
+        }
+        refreshingIDs = []
     }
 
     /// Flips `item`'s favourite state optimistically and tells the server,
@@ -62,25 +86,25 @@ final class FavouriteStore {
             errorMessage = JellyfinError.notAuthenticated.errorDescription
             return
         }
-        guard !inFlight.contains(id) else { return }
+        let key = id.jellyfinID
+        guard inFlight[key] == nil else { return }
 
-        let previous = overrides[id]
         let newValue = !isFavourite(item)
-        overrides[id] = newValue
-        inFlight.insert(id)
+        refreshingIDs.remove(key)
+        inFlight[key] = newValue
 
         Task {
             do {
                 try await client.setFavourite(itemId: id, isFavorite: newValue)
+                guard self.client === client else { return }
+                overrides[key] = newValue
             } catch {
-                // Restore the entry exactly as it was, so an item the user
-                // never touched goes back to deferring to its snapshot.
-                overrides[id] = previous
+                guard self.client === client else { return }
                 if !error.isCancellation {
                     errorMessage = error.userFacingMessage
                 }
             }
-            inFlight.remove(id)
+            inFlight[key] = nil
         }
     }
 
