@@ -105,6 +105,45 @@ final class FavouriteStoreTests: XCTestCase {
         XCTAssertNotNil(store.errorMessage)
     }
 
+    func testAFailedWriteRevealsAnUpdateFromAnotherDevice() async throws {
+        stubWrites(statusCode: 500)
+        URLProtocolStub.responseDelay = { _ in 0.1 }
+        let store = FavouriteStore()
+        store.configure(client: TestFixtures.stubbedClient())
+        let song = TestFixtures.item(id: "song")
+        store.toggle(song)
+        store.apply(UserDataChanges([.init(isFavorite: true, itemID: "song", key: "key")]))
+        try await waitForWrites(store, item: song)
+
+        XCTAssertTrue(store.isFavourite(song), "The other device's successful write survives our rollback")
+        XCTAssertNotNil(store.errorMessage)
+    }
+
+    func testRevalidationCannotUndoANewerTapOrLiveUpdate() async throws {
+        let requests = RequestRecorder()
+        URLProtocolStub.responseDelay = { $0.url?.path.hasSuffix("/Items") == true ? 0.15 : 0 }
+        URLProtocolStub.handler = { request in
+            requests.record(request)
+            let result = request.url?.path.hasSuffix("/Items") == true
+                ? #"{"Items":[{"Id":"a","UserData":{"Key":"a","IsFavorite":false}},{"Id":"b","UserData":{"Key":"b","IsFavorite":false}}]}"#
+                : #"{"Key":"a"}"#
+            return (try emptyResponse(for: request, statusCode: 200), Data(result.utf8))
+        }
+        let store = FavouriteStore()
+        store.configure(client: TestFixtures.stubbedClient())
+        let song = TestFixtures.item(id: "a")
+        store.apply(UserDataChanges([.init(isFavorite: false, key: "a"), .init(isFavorite: false, key: "b")]))
+        let check = Task { await store.revalidate() }
+        let started = await awaitEventually { requests.count(forPath: "/jellyfin/Items") == 1 }
+        XCTAssertTrue(started)
+        store.toggle(song)
+        store.apply(UserDataChanges([.init(isFavorite: true, key: "b")]))
+        try await waitForWrites(store, item: song)
+        await check.value
+        XCTAssertTrue(store.isFavourite(song))
+        XCTAssertTrue(store.isFavourite(TestFixtures.item(id: "b")))
+    }
+
     /// Rolling back has to restore the previous entry, not just write `false`:
     /// an item the user favourited earlier and failed to unfavourite now must
     /// stay favourited.

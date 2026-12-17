@@ -254,6 +254,30 @@ final class PagedItemsTests: XCTestCase {
         XCTAssertEqual(model.items.compactMap(\.id), ["1"])
     }
 
+    func testBackgroundCheckCannotTruncateACappedResponseOrUndoPaging() async {
+        let model = PagedItems(list: .songs, pageSize: 1)
+        await model.load(model.query) { start, _ in
+            BaseItemDtoQueryResult(items: [TestFixtures.item(id: "s\(start)")], startIndex: start, totalRecordCount: 3)
+        }
+        await model.loadNextPage()
+
+        model.requestRevalidation()
+        await model.load(model.query) { _, limit in
+            XCTAssertEqual(limit, 2)
+            return BaseItemDtoQueryResult(items: [TestFixtures.item(id: "s0")], totalRecordCount: 3)
+        }
+        XCTAssertEqual(model.items.compactMap(\.id), ["s0", "s1"])
+
+        model.requestRevalidation()
+        await model.load(model.query) { _, _ in
+            // A foreground page request overtakes the background read.
+            await model.loadNextPage()
+            return BaseItemDtoQueryResult(items: [], totalRecordCount: 0)
+        }
+        XCTAssertEqual(model.items.compactMap(\.id), ["s0", "s1", "s2"])
+        XCTAssertFalse(model.canLoadMore)
+    }
+
     /// Sort lives on the model, so changing it re-keys the query and the next
     /// load refetches. This is the wiring that makes the sort toolbar work.
     func testChangingTheSortFieldRefetches() async {

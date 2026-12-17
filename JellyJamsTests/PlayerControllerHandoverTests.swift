@@ -230,6 +230,77 @@ final class PlayerControllerHandoverTests: XCTestCase {
         XCTAssertEqual(precise, 23, accuracy: 2, "The audio itself must resume at the handover position, not from the top")
     }
 
+    /// A shutdown during a listen can move an already streaming song onto a
+    /// file downloaded since it began, without restarting it or losing the queue.
+    func testServerShutdownMovesTheStreamToANewlyDownloadedCopy() async throws {
+        let wav = Self.silentWAV(seconds: 60)
+        let (listener, port) = try await startAudioServer(file: wav)
+        defer { listener.cancel() }
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let downloads = DownloadStore(directory: directory, session: .shared)
+        let player = PlayerController()
+        player.configure(downloads: downloads)
+        player.configure(client: JellyfinService(
+            baseURL: URL(string: "http://127.0.0.1:\(port)")!, deviceInfo: TestFixtures.deviceInfo,
+            credentials: ServerCredentials(userId: "user-id", token: "token")
+        ))
+        defer { player.clearQueue() }
+        let song = TestFixtures.item(id: "a")
+        player.play([song, TestFixtures.item(id: "b")])
+        player.seek(to: 15)
+        let streaming = await awaitEventually { (player.handoverSnapshot(precise: true)?.currentTime ?? 0) > 15.1 }
+        XCTAssertTrue(streaming)
+        // Different duration so an already buffered stream cannot pass for
+        // playback of the local file.
+        try Self.silentWAV(seconds: 45).write(to: directory.appending(path: "a.wav"))
+        downloads.entries["a"] = .init(track: song, filename: "a.wav", order: 1, sources: ["a"])
+        player.setServerUnavailable(true)
+        let continued = await awaitEventually {
+            player.clock.duration == 45 && (player.handoverSnapshot(precise: true)?.currentTime ?? 0) > 15.6
+        }
+        XCTAssertTrue(continued)
+        XCTAssertEqual(player.queue.compactMap(\.item.id), ["a", "b"])
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertNil(player.errorMessage)
+    }
+
+    func testSelectingAStreamDuringAnAnnouncedRestartDoesNotPresentAPlaybackProblem() {
+        let player = PlayerController()
+        defer { player.clearQueue() }
+        player.configure(client: TestFixtures.offlineClient())
+        player.setServerUnavailable(true)
+        player.play([TestFixtures.item(id: "song")])
+        XCTAssertEqual(player.currentItem?.id, "song")
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertNil(player.errorMessage)
+    }
+
+    func testServerRestartParksAStreamUntilTheListenerResumes() async throws {
+        let (listener, port) = try await startAudioServer(file: Self.silentWAV(seconds: 60))
+        defer { listener.cancel() }
+        let player = PlayerController()
+        defer { player.clearQueue() }
+        player.configure(client: JellyfinService(
+            baseURL: URL(string: "http://127.0.0.1:\(port)")!, deviceInfo: TestFixtures.deviceInfo,
+            credentials: ServerCredentials(userId: "user-id", token: "token")
+        ))
+        player.play([TestFixtures.item(id: "a")])
+        player.seek(to: 12)
+        let playing = await awaitEventually { (player.handoverSnapshot(precise: true)?.currentTime ?? 0) > 12.1 }
+        XCTAssertTrue(playing)
+        player.setServerUnavailable(true)
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertEqual(player.currentItem?.id, "a")
+        XCTAssertGreaterThan(player.clock.currentTime, 12)
+        player.setServerUnavailable(false)
+        XCTAssertFalse(player.isPlaying, "Reconnecting isn't a Play command")
+        player.resume()
+        let resumed = await awaitEventually { (player.handoverSnapshot(precise: true)?.currentTime ?? 0) > 12.6 }
+        XCTAssertTrue(resumed)
+        XCTAssertNil(player.errorMessage)
+    }
+
     /// The whole handover flow, not just the player's adoption: a source
     /// playing a real file and advertising its session, a destination
     /// monitoring it, and "Move playback session here" over real HTTP —
