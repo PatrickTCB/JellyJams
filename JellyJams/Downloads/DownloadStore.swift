@@ -352,6 +352,7 @@ final class DownloadStore {
     @ObservationIgnored var isManifestWriteScheduled = false
 
     @ObservationIgnored var client: JellyfinService?
+    @ObservationIgnored private var downloadsAllowed = false
     /// Holds every file the store saves: songs, the Artwork folder, the
     /// manifest. ``removeAll()`` empties it rather than deleting by record,
     /// which is what keeps "Delete All" independent of the manifest — so a
@@ -499,8 +500,10 @@ final class DownloadStore {
 
     /// Points the store at a new session. Downloaded files are kept.
     func configure(client: JellyfinService?) {
-        guard client !== self.client else { return }
+        let allowed = client?.policy.canDownload == true
+        guard client !== self.client || allowed != downloadsAllowed else { return }
         self.client = client
+        downloadsAllowed = allowed
         retryDeferredManifestLoad()
         // Signing in or out clears a stale error — except the manifest
         // warning, which is about the disk, not the session, and which the
@@ -521,6 +524,16 @@ final class DownloadStore {
             // whose artist is gone. A no-op once the pictures are in order;
             // retried at the next sign-in if it failed (offline, say).
             startArtistArtworkSync()
+        }
+    }
+
+    /// The offline Date Played sort reads these snapshots, including after
+    /// launch. Updating them never downloads a file or changes membership.
+    func apply(_ changes: UserDataChanges) {
+        for id in changes.byID.keys {
+            guard let track = entries[id]?.track, let updated = changes.updated(track) else { continue }
+            entries[id]?.track = updated
+            persistSoon()
         }
     }
 
