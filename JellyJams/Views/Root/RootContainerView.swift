@@ -1,4 +1,7 @@
 import SwiftUI
+#if os(iOS)
+import CoreSpotlight
+#endif
 
 /// Top-level view that swaps between onboarding and the signed-in app based on
 /// session state. Service wiring happens in ``AppServices``; this view only
@@ -39,6 +42,11 @@ struct RootContainerView: View {
         .onOpenURL { url in
             linkRouter.handle(url)
         }
+        #if os(iOS)
+        .onContinueUserActivity(CSSearchableItemActionType) { activity in
+            linkRouter.handleSpotlight(activity, downloads: downloads)
+        }
+        #endif
         .alert("Browsing Only", isPresented: Bindable(session).isShowingBrowseOnlyNotice) {
             Button("OK", role: .cancel) { }
         } message: {

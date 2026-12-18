@@ -64,13 +64,13 @@ struct MainShellView: View {
             .onChange(of: preferences.isBackendConfigured) { _, active in
                 if !active, selection == .mixtapes { selection = .albums }
             }
-            // A link lands on the section's own tab at regular width or the
-            // Library hub at compact width. The stack takes the item from the
-            // router once it is showing and pushes the section first in the hub.
+            // At compact width the Library hub hosts several sections.
+            // Downloads has its own tab at either width.
             .onChange(of: linkRouter.pendingNavigation, initial: true) { _, pending in
                 guard let pending else { return }
                 #if os(iOS)
-                selection = horizontalSizeClass == .compact ? .albums : pending.section
+                let inHub = horizontalSizeClass == .compact && librarySections.contains(pending.section)
+                selection = inHub ? .albums : pending.section
                 #else
                 selection = pending.section
                 #endif
@@ -261,7 +261,7 @@ struct MainShellView: View {
             }
 
             Tab(value: LibrarySection.downloads) {
-                LibraryNavigationStack {
+                LibraryNavigationStack(hostedSections: [.downloads]) {
                     DownloadsView()
                 }
                 .id(session.canDownload)
@@ -295,7 +295,7 @@ struct MainShellView: View {
             // user downloads without warning and without recourse, so the
             // feature is not offered there at all.
             Tab(value: LibrarySection.downloads) {
-                LibraryNavigationStack {
+                LibraryNavigationStack(hostedSections: [.downloads]) {
                     DownloadsView()
                 }
                 .id(session.canDownload)
