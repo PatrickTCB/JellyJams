@@ -506,7 +506,7 @@ final class PlayerControllerHandoverTests: XCTestCase {
             final class Buffer: @unchecked Sendable { var data = Data() }
             let buffer = Buffer()
             connection.start(queue: queue)
-            func receive() {
+            @Sendable func receive() {
                 connection.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { data, _, isComplete, error in
                     queue.async {
                         if let data { buffer.data.append(data) }

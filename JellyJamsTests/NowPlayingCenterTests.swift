@@ -1,6 +1,10 @@
 import CoreGraphics
 import MediaPlayer
 import XCTest
+#if os(iOS)
+import AppIntents
+import _MediaPlayer_AppIntents
+#endif
 @testable import JellyJams
 
 /// The Now Playing dictionary is what tvOS renders in Control Centre's tile
@@ -18,6 +22,9 @@ final class NowPlayingCenterTests: XCTestCase {
     func testUpdatePublishesTheAudioMediaTypes() {
         NowPlayingCenter.shared.update(
             item: TestFixtures.item(id: "song-1", name: "Whiplash"),
+            queueIndex: 0,
+            queueCount: 1,
+            source: nil,
             isPlaying: true,
             currentTime: 12,
             duration: 240,
@@ -49,6 +56,9 @@ final class NowPlayingCenterTests: XCTestCase {
     func testPausedPlaybackPublishesAZeroRate() {
         NowPlayingCenter.shared.update(
             item: TestFixtures.item(id: "song-1", name: "Whiplash"),
+            queueIndex: 0,
+            queueCount: 1,
+            source: nil,
             isPlaying: false,
             currentTime: 12,
             duration: 240,
@@ -68,6 +78,9 @@ final class NowPlayingCenterTests: XCTestCase {
     func testClearRemovesTheNowPlayingInfo() {
         NowPlayingCenter.shared.update(
             item: TestFixtures.item(id: "song-1", name: "Whiplash"),
+            queueIndex: 0,
+            queueCount: 1,
+            source: nil,
             isPlaying: true,
             currentTime: 0,
             duration: 240,
@@ -100,6 +113,9 @@ final class NowPlayingCenterTests: XCTestCase {
 
         NowPlayingCenter.shared.update(
             item: TestFixtures.item(id: "song-1", name: "Whiplash"),
+            queueIndex: 0,
+            queueCount: 1,
+            source: nil,
             isPlaying: true,
             currentTime: 0,
             duration: 240,
@@ -125,6 +141,139 @@ final class NowPlayingCenterTests: XCTestCase {
         XCTAssertEqual(info?[MPMediaItemPropertyTitle] as? String, "Whiplash")
         XCTAssertNotNil(info?[MPMediaItemPropertyArtwork])
     }
+
+    /// The queue position, the track's server identity and its disc/genre
+    /// metadata ride along with the title so the system's Now Playing surfaces
+    /// can place the track in its collection.
+    func testUpdatePublishesQueueAndTrackIdentity() {
+        var track = TestFixtures.item(id: "song-1", name: "Whiplash")
+        track.albumID = "album-1"
+        track.parentIndexNumber = 2
+        track.genres = ["Metalcore", "Metal"]
+        NowPlayingCenter.shared.update(
+            item: track,
+            queueIndex: 3,
+            queueCount: 10,
+            source: nil,
+            isPlaying: true,
+            currentTime: 0,
+            duration: 240,
+            artworkURL: nil,
+            localArtworkURL: nil,
+            canGoNext: true,
+            canGoPrevious: true,
+            isFavourite: false,
+            isShuffled: false,
+            repeatMode: .repeatNone
+        )
+
+        let info = MPNowPlayingInfoCenter.default().nowPlayingInfo
+        XCTAssertEqual(info?[MPNowPlayingInfoPropertyPlaybackQueueIndex] as? Int, 3)
+        XCTAssertEqual(info?[MPNowPlayingInfoPropertyPlaybackQueueCount] as? Int, 10)
+        XCTAssertEqual(info?[MPNowPlayingInfoPropertyExternalContentIdentifier] as? String, "song-1")
+        XCTAssertEqual(
+            info?[MPNowPlayingInfoCollectionIdentifier] as? String,
+            "album-1",
+            "With no named source the track's album is the collection"
+        )
+        XCTAssertEqual(info?[MPMediaItemPropertyDiscNumber] as? Int, 2)
+        XCTAssertEqual(info?[MPMediaItemPropertyGenre] as? String, "Metalcore")
+    }
+
+    /// A listen started from a playlist belongs to that playlist, not to the
+    /// albums its tracks happen to come from.
+    func testPlaylistSourceIsThePlayingCollection() {
+        var track = TestFixtures.item(id: "song-1", name: "Whiplash")
+        track.albumID = "album-1"
+        NowPlayingCenter.shared.update(
+            item: track,
+            queueIndex: 0,
+            queueCount: 1,
+            source: TestFixtures.item(id: "playlist-1", type: .playlist),
+            isPlaying: true,
+            currentTime: 0,
+            duration: 240,
+            artworkURL: nil,
+            localArtworkURL: nil,
+            canGoNext: false,
+            canGoPrevious: false,
+            isFavourite: false,
+            isShuffled: false,
+            repeatMode: .repeatNone
+        )
+
+        let info = MPNowPlayingInfoCenter.default().nowPlayingInfo
+        XCTAssertEqual(info?[MPNowPlayingInfoCollectionIdentifier] as? String, "playlist-1")
+    }
+
+    #if os(iOS)
+    /// The App Intents entities behind the card: the playing song, its album
+    /// and artists, and the playlist the listen started from — the context
+    /// Siri needs to resolve "this song" against the app's entities.
+    func testUpdatePublishesAppEntityIdentifiers() throws {
+        var track = TestFixtures.item(id: "song-1", name: "Whiplash")
+        track.albumID = "album-1"
+        track.artistItems = [NameIDPair(id: "artist-1", name: "Architects")]
+        NowPlayingCenter.shared.update(
+            item: track,
+            queueIndex: 0,
+            queueCount: 1,
+            source: TestFixtures.item(id: "playlist-1", type: .playlist),
+            isPlaying: true,
+            currentTime: 0,
+            duration: 240,
+            artworkURL: nil,
+            localArtworkURL: nil,
+            canGoNext: false,
+            canGoPrevious: false,
+            isFavourite: false,
+            isShuffled: false,
+            repeatMode: .repeatNone
+        )
+
+        let info = MPNowPlayingInfoCenter.default().nowPlayingInfo
+        let expected = try [
+            entityIdentifier(SongEntity.self, "song-1"),
+            entityIdentifier(AlbumEntity.self, "album-1"),
+            entityIdentifier(ArtistEntity.self, "artist-1"),
+            entityIdentifier(PlaylistEntity.self, "playlist-1"),
+        ]
+        XCTAssertEqual(info?[MPNowPlayingInfoPropertyAppEntityIdentifiers] as? [MPAppEntityIdentifier], expected)
+    }
+
+    /// A listen started from an artist page carries that artist even when the
+    /// track credits others — a compilation's track still belongs to the
+    /// artist the listener asked for.
+    func testArtistSourceJoinsTheAppEntityIdentifiers() throws {
+        var track = TestFixtures.item(id: "song-1", name: "Whiplash")
+        track.artistItems = [NameIDPair(id: "artist-1", name: "Architects")]
+        NowPlayingCenter.shared.update(
+            item: track,
+            queueIndex: 0,
+            queueCount: 1,
+            source: TestFixtures.item(id: "artist-2", type: .musicArtist),
+            isPlaying: true,
+            currentTime: 0,
+            duration: 240,
+            artworkURL: nil,
+            localArtworkURL: nil,
+            canGoNext: false,
+            canGoPrevious: false,
+            isFavourite: false,
+            isShuffled: false,
+            repeatMode: .repeatNone
+        )
+
+        let info = MPNowPlayingInfoCenter.default().nowPlayingInfo
+        let identifiers = try XCTUnwrap(info?[MPNowPlayingInfoPropertyAppEntityIdentifiers] as? [MPAppEntityIdentifier])
+        let sourceArtist = try entityIdentifier(ArtistEntity.self, "artist-2")
+        XCTAssertTrue(identifiers.contains(sourceArtist))
+    }
+
+    private func entityIdentifier<E: AppEntity>(_ type: E.Type, _ id: String) throws -> MPAppEntityIdentifier where E.ID == String {
+        try XCTUnwrap(MPAppEntityIdentifier(entityIdentifier: EntityIdentifier(for: type, identifier: id)))
+    }
+    #endif
 
     // MARK: - Helpers
 
