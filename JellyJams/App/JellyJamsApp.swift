@@ -82,6 +82,7 @@ struct JellyJamsApp: App {
                 .environment(services.favourites)
                 .environment(services.bans)
                 .environment(services.settingsPresentation)
+                .environment(services.searchPresentation)
                 .environment(services.preferences)
                 .environment(services.downloads)
                 .environment(services.pinnedItems)
@@ -102,6 +103,7 @@ struct JellyJamsApp: App {
         #if !os(tvOS)
         .commands {
             PlaybackCommands(player: services.player)
+            SearchCommands(presentation: services.searchPresentation, session: services.session)
             if !services.session.isBrowseOnly {
                 InspectorCommands()
             }

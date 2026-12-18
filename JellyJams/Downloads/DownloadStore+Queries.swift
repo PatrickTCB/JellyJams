@@ -306,6 +306,49 @@ extension DownloadStore {
         entries.values.sorted { $0.order > $1.order }.map(\.track)
     }
 
+    // MARK: - Search
+
+    /// The offline search answer: the downloaded songs, artists, albums and
+    /// playlists a term names. The collections are the same derived groups
+    /// the Downloads section browses, so a result opens the same offline
+    /// detail — and there is nothing to page: what is on disk is all there is.
+    struct SearchResults {
+        var songs: [BaseItemDto] = []
+        var artists: [DownloadGroup] = []
+        var albums: [DownloadGroup] = []
+        var playlists: [DownloadGroup] = []
+
+        var isEmpty: Bool {
+            songs.isEmpty && artists.isEmpty && albums.isEmpty && playlists.isEmpty
+        }
+    }
+
+    /// Searches the downloads by name, case-insensitively, entirely from the
+    /// manifest — no server and no artwork request, like every browse path
+    /// here. Songs match on their own name, their album and their artists;
+    /// albums on their title or artist, artists and playlists on their title.
+    /// An empty or whitespace-only term answers nothing, the way the online
+    /// search does.
+    func search(term: String) -> SearchResults {
+        let trimmed = term.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return SearchResults() }
+        func matches(_ text: String?) -> Bool {
+            text?.localizedCaseInsensitiveContains(trimmed) == true
+        }
+        let albums = downloadedAlbums()
+        return SearchResults(
+            songs: downloadedSongs().filter { track in
+                matches(track.name) || matches(track.album)
+                    || matches(track.albumArtist)
+                    || (track.artists ?? []).contains { matches($0) }
+            },
+            artists: Self.downloadedArtists(from: albums, artwork: artworkEntries)
+                .filter { matches($0.title) },
+            albums: albums.filter { matches($0.title) || matches($0.item.artistNameForGroup) },
+            playlists: downloadedPlaylists().filter { matches($0.title) }
+        )
+    }
+
     // MARK: - Grouping
 
     /// The kind of group an item names, or `nil` for a plain song. An item of

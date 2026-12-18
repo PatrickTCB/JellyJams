@@ -25,6 +25,7 @@ struct MainShellView: View {
     @Environment(PlaybackRouter.self) private var playbackRouter
     @Environment(PlayerPresentation.self) private var playerPresentation
     @Environment(LinkRouter.self) private var linkRouter
+    @Environment(SearchPresentation.self) private var searchPresentation
     #if !os(tvOS)
     @Environment(DownloadStore.self) private var downloads
     @State private var showingInspector = false
@@ -58,6 +59,12 @@ struct MainShellView: View {
                 if open { selection = .downloads }
             }
             #endif
+            // ⌘F (``SearchCommands``) asks for the search field: switch to
+            // the tab that hosts it. The focus request itself is taken by
+            // ``SearchView`` once its field is up — it may not exist yet.
+            .onChange(of: searchPresentation.isFocusRequested) { _, requested in
+                if requested { selection = .search }
+            }
             // Losing the registration removes Mixtapes from under the
             // selection; left alone the shell would be showing a destination
             // that no longer exists.
@@ -248,7 +255,9 @@ struct MainShellView: View {
                 }
             }
 
-            Tab("Search", systemImage: "magnifyingglass", value: LibrarySection.search) {
+            // The search role opts into the system's dedicated search tab:
+            // selecting it activates the `.searchable` field in its content.
+            Tab("Search", systemImage: "magnifyingglass", value: LibrarySection.search, role: .search) {
                 LibraryNavigationStack {
                     SectionRootView(section: .search)
                 }
@@ -276,8 +285,8 @@ struct MainShellView: View {
     // MARK: - Sidebar-adaptable tabs (regular width + macOS + tvOS)
 
     private func sidebarLayout(iconsOnly: Bool = false) -> some View {
-        func tab(_ section: LibrarySection) -> some TabContent<LibrarySection> {
-            Tab(value: section) {
+        func tab(_ section: LibrarySection, role: TabRole? = nil) -> some TabContent<LibrarySection> {
+            Tab(value: section, role: role) {
                 sectionTab(section)
             } label: {
                 tabLabel(section, iconsOnly: iconsOnly)
@@ -304,7 +313,7 @@ struct MainShellView: View {
             }
             .badge(downloads.remainingDownloadCount)
             #endif
-            tab(.search)
+            tab(.search, role: .search)
         }
         .tabViewStyle(.sidebarAdaptable)
     }
