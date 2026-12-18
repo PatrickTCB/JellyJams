@@ -2303,6 +2303,83 @@ final class DownloadStoreTests: XCTestCase {
         XCTAssertNotNil(store.localURL(forItemId: "a1"))
     }
 
+    // MARK: - Search
+
+    /// A store with one downloaded album — Portishead's "Dummy", two songs —
+    /// and a downloaded playlist "Road Trip" borrowing one of its songs.
+    private func makeSearchableStore() async throws -> DownloadStore {
+        stubCollections([
+            "al1": [
+                trackInAlbum("Glory Box", albumID: "al1", album: "Dummy", artistID: "art-1", artist: "Portishead"),
+                trackInAlbum("Sour Times", albumID: "al1", album: "Dummy", artistID: "art-1", artist: "Portishead"),
+            ],
+            "pl1": [trackInAlbum("Glory Box", albumID: "al1", album: "Dummy", artistID: "art-1", artist: "Portishead")],
+        ])
+        let store = try makeStore()
+        store.configure(client: TestFixtures.stubbedClient())
+        store.download(albumStub(id: "al1", artistID: "art-1", artist: "Portishead"))
+        try await waitForBatch(store, id: "al1")
+        store.download(BaseItemDto(id: "pl1", name: "Road Trip", type: .playlist))
+        try await waitForBatch(store, id: "pl1")
+        return store
+    }
+
+    /// Songs match on their own name, their album and their artist —
+    /// case-insensitively, the way the server's search term works.
+    func testSearchMatchesSongsToTheirTitleAlbumAndArtist() async throws {
+        let store = try await makeSearchableStore()
+
+        XCTAssertEqual(store.search(term: "glory").songs.map(\.name), ["Glory Box"])
+        XCTAssertEqual(store.search(term: "DUMMY").songs.count, 2, "The album attribution matches")
+        XCTAssertEqual(store.search(term: "portishead").songs.count, 2, "The artist attribution matches")
+        XCTAssertTrue(store.search(term: "zzz").isEmpty)
+    }
+
+    /// The collections are the same derived groups the Downloads section
+    /// browses: albums match on title or artist, artists and playlists on
+    /// title.
+    func testSearchFindsDownloadedCollectionsByTitle() async throws {
+        let store = try await makeSearchableStore()
+
+        let albumMatch = store.search(term: "dummy")
+        XCTAssertEqual(albumMatch.albums.map(\.title), ["Dummy"])
+        XCTAssertTrue(albumMatch.artists.isEmpty)
+
+        let artistMatch = store.search(term: "portishead")
+        XCTAssertEqual(artistMatch.artists.map(\.title), ["Portishead"])
+        XCTAssertEqual(artistMatch.albums.map(\.title), ["Dummy"], "An album matches on its artist too")
+
+        let playlistMatch = store.search(term: "road")
+        XCTAssertEqual(playlistMatch.playlists.map(\.title), ["Road Trip"])
+        XCTAssertTrue(playlistMatch.songs.isEmpty)
+    }
+
+    func testSearchWithAnEmptyTermAnswersNothing() async throws {
+        let store = try await makeSearchableStore()
+        XCTAssertTrue(store.search(term: "").isEmpty)
+        XCTAssertTrue(store.search(term: "   ").isEmpty)
+    }
+
+    /// Search is a browse path: it answers from the manifest with a client
+    /// configured and with none, and issues no request either way.
+    func testSearchIssuesNoRequests() async throws {
+        let store = try await makeSearchableStore()
+
+        let recorder = RequestRecorder()
+        URLProtocolStub.handler = { request in
+            recorder.record(request)
+            throw URLError(.cannotConnectToHost)
+        }
+        for term in ["glory", "dummy", "portishead", "road", "zzz"] {
+            _ = store.search(term: term)
+        }
+        XCTAssertEqual(recorder.all.map(\.path), [], "Searching downloads must never reach the network")
+
+        // Signed out, the same searches still answer — offline is the point.
+        store.configure(client: nil)
+        XCTAssertEqual(store.search(term: "glory").songs.count, 1)
+    }
+
     // MARK: - Background transfers: pending records and orphan adoption
 
     /// Writes a manifest as a process that died mid-transfer would have left
