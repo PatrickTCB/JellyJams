@@ -17,6 +17,10 @@ final class PlaybackInspectorTests: XCTestCase {
                 .environment(\.playbackInspectorPresented, .constant(true))
                 .environment(router)
                 .environment(session)
+                // The queue accepts dropped and pasted library items, which
+                // resolves through the same stores the app root provides.
+                .environment(DownloadStore())
+                .environment(PlaylistStore())
             #if os(macOS)
             let host = NSHostingController(rootView: inspector)
             #else
