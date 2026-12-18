@@ -306,6 +306,9 @@ struct DownloadsView: View {
         // The native selection interactions: click to select, double-click to
         // play, and a context menu that acts on the whole selection.
         .trackListContextMenu(entries: entries)
+        // ⌘C copies the selection as library items — and as text another app
+        // can paste.
+        .copyable(LibraryItemTransfer.selected(entries, in: songSelection))
         #endif
         .shiftArrowSelection($songSelection, ids: songs.compactMap(\.id))
         .onKeyPress(.escape) {
@@ -615,6 +618,11 @@ private struct DownloadedGroupContextMenu: ViewModifier {
             // sharing works offline like the playback actions above. No
             // system share sheet on tvOS.
             Divider()
+            if let transfer = LibraryItemTransfer(item: group.item) {
+                Button { LibraryItemTransfer.copyToPasteboard([transfer]) } label: {
+                    Label("Copy", systemImage: "doc.on.doc")
+                }
+            }
             Button { presentShareDialog() } label: {
                 Label("Share…", systemImage: "square.and.arrow.up")
             }
@@ -628,6 +636,9 @@ private struct DownloadedGroupContextMenu: ViewModifier {
             .disabled(downloads.isBusy(group.item))
         }
         #if !os(tvOS)
+        // A downloaded collection drags and copies like its online
+        // counterpart; the destination expands it from disk when offline.
+        .libraryItemTransferable(group.item)
         .sheet(isPresented: $isPresentingShare) {
             ItemShareDialog(item: group.item)
         }

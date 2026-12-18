@@ -127,6 +127,16 @@ struct TrackListDetail: View {
             source: headerItem,
             onRemoveFromPlaylist: isEditablePlaylist ? { removeEntries($0) } : nil
         )
+        // ⌘C copies the selection as library items — and as text another app
+        // can paste.
+        .copyable(LibraryItemTransfer.selected(entries, in: selection))
+        // Songs, albums, artists and playlists dropped or pasted here add
+        // their songs to this playlist — server-backed playlists only; an
+        // album or a downloaded collection has nothing to add to. Permission
+        // is judged by the add itself, which reports a read-only playlist.
+        .libraryItemDestination(isEnabled: headerItem.itemType == .playlist && !downloaded) { tracks in
+            addPastedTracks(tracks)
+        }
         #endif
         // Hosted on the list, not the header cover: the cover lives inside a
         // `ViewThatFits` whose candidates swap as the page resizes, and a
@@ -336,6 +346,7 @@ struct TrackListDetail: View {
             track: track,
             showArtwork: showArtworkInRows,
             tapBehavior: rowTapBehavior,
+            allowsDrag: !isEditablePlaylist,
             onRemoveFromPlaylist: isEditablePlaylist ? { removeFromPlaylist(track) } : nil,
             onWrapDown: focusBottom == .tracks && index == items.count - 1 ? { isTopFocused = true } : nil
         ) {
@@ -571,6 +582,22 @@ struct TrackListDetail: View {
             // reload; no separate error UI.
             try? await playlistStore.removeFromPlaylist(playlistId: headerItem.id, entryIds: entryIds)
             await reload()
+        }
+    }
+
+    /// Adds the songs a drop or paste resolved to, then reloads to show them.
+    /// The store judges edit permission and records the outcome; a read-only
+    /// playlist or a failed write lands in the root-hosted alert.
+    private func addPastedTracks(_ tracks: [BaseItemDto]) {
+        let itemIds = tracks.compactMap(\.id)
+        guard !itemIds.isEmpty else { return }
+        Task {
+            do {
+                try await playlistStore.add(itemIds: itemIds, toPlaylistWithId: headerItem.id)
+                await reload()
+            } catch where !error.isCancellation {
+                playlistStore.presentActionError(error.userFacingMessage)
+            } catch {}
         }
     }
 

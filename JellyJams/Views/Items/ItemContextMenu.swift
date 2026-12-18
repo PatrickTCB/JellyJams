@@ -37,6 +37,11 @@ struct ItemContextMenu: ViewModifier {
     func body(content: Content) -> some View {
         content
             .contextMenu { menuItems }
+            #if !os(tvOS)
+            // Drag to the queue or a playlist, ⌘C to copy — as a library item,
+            // and as text another app can paste. Genres stand down.
+            .libraryItemTransferable(item)
+            #endif
             .loadPlaylistAccess(for: offlineBrowsing ? nil : item)
             .sheet(isPresented: $isAddingToPlaylist) {
                 PlaylistSheet(source: .collection(item))
@@ -83,6 +88,15 @@ struct ItemContextMenu: ViewModifier {
         InstantMixButton(item: item)
 
         Divider()
+
+        #if !os(tvOS)
+        // Genres have no transfer, so no Copy for them.
+        if let transfer = LibraryItemTransfer(item: item) {
+            Button { LibraryItemTransfer.copyToPasteboard([transfer]) } label: {
+                Label("Copy", systemImage: "doc.on.doc")
+            }
+        }
+        #endif
 
         AddToPlaylistButton { isAddingToPlaylist = true }
 

@@ -13,12 +13,16 @@ import SwiftUI
 /// to `.play`, which makes the whole row a play button with its own context
 /// menu. tvOS has no selection API: there every row plays on press, with its
 /// own menu. Secondary actions live in the context menu and (on iOS) swipe
-/// actions.
+/// actions; on macOS and iOS the row also offers itself to drag sessions and
+/// the Copy command (see ``LibraryItemTransfer``).
 struct TrackRow: View {
     let track: BaseItemDto
     var showArtwork = false
     /// How the row answers a tap; see ``TapBehavior``.
     var tapBehavior: TapBehavior = .select
+    /// Whether the row offers itself to drag sessions. Editable playlist
+    /// rows stand down: their drag belongs to reordering. Copy is unaffected.
+    var allowsDrag = true
     /// Set by playlist detail views to expose "Remove from Playlist" in the
     /// context menu and (on iOS) trailing swipe actions.
     var onRemoveFromPlaylist: (() -> Void)?
@@ -71,6 +75,9 @@ struct TrackRow: View {
 
     var body: some View {
         playTarget
+            #if !os(tvOS)
+            .libraryItemTransferable(track, allowsDrag: allowsDrag)
+            #endif
             #if os(iOS)
             .swipeActions(edge: .leading) {
                 if !session.isBrowseOnly {

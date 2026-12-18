@@ -86,6 +86,16 @@ struct TrackContextMenu: View {
             InstantMixButton(item: track)
         }
 
+        #if !os(tvOS)
+        // Copies every track the menu acts on — as library items for the
+        // queue and playlists, and as text for other apps.
+        Button {
+            LibraryItemTransfer.copyToPasteboard(tracks.compactMap(LibraryItemTransfer.init))
+        } label: {
+            Label("Copy", systemImage: "doc.on.doc")
+        }
+        #endif
+
         AddToPlaylistButton { onAddToPlaylist(tracks) }
 
         // The song option covers every track the menu acts on; the album and

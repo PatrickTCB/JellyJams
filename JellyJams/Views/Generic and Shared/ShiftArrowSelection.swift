@@ -14,8 +14,10 @@ import SwiftUI
 /// Also keeps keyboard focus on the list: in a sidebar-adaptable `TabView` a
 /// click on a row updates the selection but leaves focus in the sidebar, so
 /// the arrows, the shift-arrows below, and the list's escape handler would
-/// never arrive. Whenever the selection becomes non-empty the list claims
-/// focus, which is what a click on a row should feel like anyway.
+/// never arrive. The list claims focus whenever it appears and whenever the
+/// selection becomes non-empty — so ⌘V reaches the list's paste destination
+/// without a click first, which is what a freshly opened page should feel
+/// like anyway.
 struct ShiftArrowSelection: ViewModifier {
     /// The List's selection — the same set the List itself is bound to.
     @Binding var selection: Set<String>
@@ -41,6 +43,13 @@ struct ShiftArrowSelection: ViewModifier {
         #if os(macOS)
         content
             .focused($isListFocused)
+            .onAppear {
+                // A freshly shown list takes keyboard focus so the selection
+                // keys — and ⌘V into the list's paste destination — work
+                // without a click first. Deferred a turn: focus claimed
+                // mid-appearance doesn't stick.
+                Task { @MainActor in isListFocused = true }
+            }
             .onKeyPress(keys: [.upArrow, .downArrow]) { press in
                 extend(from: press)
             }

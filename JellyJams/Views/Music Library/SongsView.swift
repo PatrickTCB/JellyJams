@@ -83,6 +83,9 @@ struct SongsView: View {
         // The native selection interactions: click to select, double-click to
         // play, and a context menu that acts on the whole selection.
         .trackListContextMenu(entries: entries)
+        // ⌘C copies the selection as library items — and as text another app
+        // can paste.
+        .copyable(LibraryItemTransfer.selected(entries, in: selection))
         .shiftArrowSelection($selection, ids: model.items.compactMap(\.id))
         .onKeyPress(.escape) {
             selection = []

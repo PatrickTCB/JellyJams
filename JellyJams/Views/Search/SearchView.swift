@@ -170,6 +170,9 @@ struct SearchView: View {
                         NavigationLink(value: artist) {
                             ItemRow(item: artist, circular: true, placeholderSystemImage: "music.mic")
                         }
+                        #if !os(tvOS)
+                        .libraryItemTransferable(artist)
+                        #endif
                     }
                 }
             } header: {
@@ -183,6 +186,9 @@ struct SearchView: View {
                         NavigationLink(value: album) {
                             ItemRow(item: album)
                         }
+                        #if !os(tvOS)
+                        .libraryItemTransferable(album)
+                        #endif
                     }
                 }
             } header: {

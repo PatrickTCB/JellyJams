@@ -2,6 +2,8 @@ import SwiftUI
 
 /// The current playback queue: reorderable, removable, and tap-to-jump. Only
 /// the two most recently played tracks are shown above the current one.
+/// Songs, albums, artists and playlists can be dropped or pasted in to append
+/// their songs (macOS and iOS).
 ///
 /// Editing follows each platform's own idiom. iOS touches rows directly —
 /// long-press to drag, swipe to delete — so it needs no edit mode. macOS has
@@ -132,6 +134,14 @@ struct QueueView: View {
                 ContentUnavailableView("Queue is empty", systemImage: "music.note.list")
             }
         }
+        #if !os(tvOS)
+        // Songs, albums, artists and playlists dropped or pasted here append
+        // their songs to the queue — the destination resolves collections to
+        // tracks, from disk when they are downloaded.
+        .libraryItemDestination { tracks in
+            surface.addToQueue(tracks)
+        }
+        #endif
     }
 
     /// Only the last few played tracks are shown; rows map their slice

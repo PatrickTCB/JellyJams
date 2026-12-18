@@ -124,5 +124,18 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Jelly Jams Library Item</string>
+			<key>UTTypeIdentifier</key>
+			<string>net.aseriesoftubes.JellyJams.library-item</string>
+		</dict>
+	</array>
 </dict>
 </plist>
