@@ -163,6 +163,10 @@ enum SiriIntentError: Error {
     /// the backend is optional — a request for one with no backend
     /// configured is a setup gap, not a sign-in gap.
     case backendUnavailable
+    /// A library write — a favourite, a ban, a playlist add — the server or
+    /// backend refused or could not complete. The message is already
+    /// user-facing, so Siri speaks it as it stands.
+    case actionFailed(String)
 }
 
 extension SiriIntentError: CustomLocalizedStringResourceConvertible {
@@ -190,6 +194,8 @@ extension SiriIntentError: CustomLocalizedStringResourceConvertible {
                 "That feature needs the Jelly Jams Backend. Set it up in the Jelly Jams settings first.",
                 comment: "Spoken when a Text to Tunes or lyric match request arrives with no Jelly Jams Backend configured."
             )
+        case .actionFailed(let message):
+            LocalizedStringResource("\(message)")
         }
     }
 }

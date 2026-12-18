@@ -33,6 +33,11 @@ import AppIntents
 /// no phrases: its `audioEntity` is a `@UnionValue`, which phrases cannot
 /// interpolate, so a phrase would leave the parameter unfilled and make Siri
 /// ask what to play. Siri's schema routing fills it instead.
+/// ``AddAudioToPlaylistIntent`` and ``UpdateAudioAffinityIntent`` stand on the
+/// same footing: schema routing fills their union parameters from the Now
+/// Playing context (see ``NowPlayingEntities``), which is what lets "Add this
+/// song to my workout playlist" and "Love this song" name what is playing
+/// without a spoken placeholder.
 ///
 /// The ``PlaySongIntent`` family has concrete `AppEntity` parameters, which
 /// lets the phrases carry a spoken placeholder ("Play my playlist Top 40 in
