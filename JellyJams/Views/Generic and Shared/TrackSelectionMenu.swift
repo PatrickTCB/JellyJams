@@ -21,7 +21,7 @@ struct TrackSelectionMenu: View {
             Button { playbackRouter.surface.playNext(tracks) } label: { Label("Play Next", systemImage: "text.insert") }
             Button { playbackRouter.surface.addToQueue(tracks) } label: { Label("Add to Queue", systemImage: "text.append") }
 
-            AddToPlaylistButton(isPresented: $isAddingToPlaylist)
+            AddToPlaylistButton { isAddingToPlaylist = true }
         } label: {
             Label("\(tracks.count) Selected", systemImage: "checkmark.circle")
         }

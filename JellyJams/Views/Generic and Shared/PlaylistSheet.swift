@@ -1,15 +1,16 @@
 import SwiftUI
 
-/// The sheet belongs to the row or toolbar, which outlives the dismissing menu.
+/// The sheet belongs to the row, toolbar or list, which outlives the
+/// dismissing menu; the action fires once the menu has left the screen.
 struct AddToPlaylistButton: View {
-    @Binding var isPresented: Bool
+    var action: () -> Void
     @Environment(SessionStore.self) private var session
 
     var body: some View {
         Button {
             Task {
                 try? await Task.sleep(for: .milliseconds(300))
-                isPresented = true
+                action()
             }
         } label: {
             Label("Add to Playlist…", systemImage: "text.badge.plus")

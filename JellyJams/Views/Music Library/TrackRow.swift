@@ -2,41 +2,43 @@ import SwiftUI
 
 /// A single track row used in the album and playlist details, the songs,
 /// favourites and downloads lists, search results, and an artist's featured
-/// songs. The row follows the standard music-list model everywhere: a single
-/// tap or click belongs to the enclosing list's selection, and playback is a
-/// deliberate second gesture — a double-click on macOS, a tap outside edit
-/// mode on iOS. Lists that keep whole-row tap-to-play (search results, whose
-/// List is a navigation list and binds no selection) set ``tapBehavior`` to
-/// `.play`. Secondary actions live in the context menu and (on iOS) swipe
+/// songs.
+///
+/// In lists that bind a selection (album/playlist details, Songs, Favourites,
+/// Downloads) the row is bare on macOS and iOS: the List's native
+/// ``trackListContextMenu(entries:source:onRemoveFromPlaylist:)`` owns the
+/// single-click selection, the double-click (macOS) or tap (iOS) playback, and
+/// the context menu that acts on the whole selection. Lists that bind no
+/// selection (search results, an artist's featured songs) set ``tapBehavior``
+/// to `.play`, which makes the whole row a play button with its own context
+/// menu. tvOS has no selection API: there every row plays on press, with its
+/// own menu. Secondary actions live in the context menu and (on iOS) swipe
 /// actions.
 struct TrackRow: View {
     let track: BaseItemDto
     var showArtwork = false
     /// How the row answers a tap; see ``TapBehavior``.
     var tapBehavior: TapBehavior = .select
-    /// The enclosing list's selected tracks, in list order. When this row is
-    /// one of them, the context menu's actions apply to the whole selection —
-    /// the standard multi-selection behaviour: acting on one acts on all —
-    /// otherwise they apply to this row alone. Lists that bind no selection
-    /// (search) leave it empty.
-    var selectedTracks: [BaseItemDto] = []
     /// Set by playlist detail views to expose "Remove from Playlist" in the
     /// context menu and (on iOS) trailing swipe actions.
     var onRemoveFromPlaylist: (() -> Void)?
     /// The remote's wrap-to-top action, attached to the row's play button
     /// while this is the hosting page's bottom-most row; nil leaves it plain.
     var onWrapDown: (() -> Void)?
+    /// The row's own play action — used by `.play` lists and on tvOS. In
+    /// `.select` lists on macOS and iOS the List's primary action plays
+    /// instead, and this goes unused.
     var onPlay: () -> Void
 
-    /// How the row answers a tap. `.select` (the default) gives the single
-    /// tap to the enclosing list's selection, with playback on a deliberate
-    /// second gesture: a double-click on macOS, and on iOS a tap while the
-    /// list is NOT in edit mode (in edit mode the tap toggles the row's
-    /// checkmark, so the label must not compete with it as a button).
-    /// `.play` makes the whole row a plain button that starts playback, for
-    /// lists that bind no selection of their own.
+    /// How the row answers a tap. `.select` (the default) leaves the row bare
+    /// for the enclosing list's native selection interactions — a single
+    /// click selects and a double-click plays on macOS; a tap plays on iOS
+    /// unless the list is in edit mode, where it selects. `.play` makes the
+    /// whole row a plain button that starts playback, for lists that bind no
+    /// selection of their own. Ignored on tvOS, where every row plays on
+    /// press.
     enum TapBehavior {
-        /// The single tap belongs to the enclosing list's selection.
+        /// The row belongs to the enclosing list's selection interactions.
         case select
         /// The whole row is a plain button that starts playback.
         case play
@@ -44,7 +46,6 @@ struct TrackRow: View {
 
     @Environment(SessionStore.self) private var session
     @Environment(PlaybackRouter.self) private var playbackRouter
-    @Environment(LibraryNavigator.self) private var navigator
     @Environment(FavouriteStore.self) private var favourites
     @Environment(DownloadStore.self) private var downloads
     /// Inside the Downloads section the row must issue no requests on appear.
@@ -55,18 +56,10 @@ struct TrackRow: View {
     #if !os(tvOS)
     @State private var isPresentingShare = false
     #endif
-    
+
     /// Downloaded artwork comes from disk and is never re-requested; see
     /// ``ArtworkImage`` and ``DownloadStore/localArtworkURL(for:)``.
     private var localArtworkURL: URL? { downloads.localArtworkURL(for: track) }
-
-    #if os(iOS)
-    /// Active while an enclosing list is in edit mode — playlist detail's
-    /// selection mode. The row then stops playing on tap so the list can
-    /// select it instead. macOS has no edit mode: a click and modifier-clicks
-    /// select there, and a double-click plays.
-    @Environment(\.editMode) private var editMode
-    #endif
 
     /// The current track on whichever device is being listened to — the
     /// monitored one while handover controls it, else this device's own.
@@ -78,14 +71,6 @@ struct TrackRow: View {
 
     var body: some View {
         playTarget
-            .contextMenu { contextMenu }
-            .sheet(isPresented: $isAddingToPlaylist) {
-                PlaylistSheet(source: .tracks(contextTracks))
-            }
-            .sheet(isPresented: $isPresentingLyrics) { LyricsView(track: track) }
-            #if !os(tvOS)
-            .sheet(isPresented: $isPresentingShare) { ItemShareDialog(item: track) }
-            #endif
             #if os(iOS)
             .swipeActions(edge: .leading) {
                 if !session.isBrowseOnly {
@@ -113,13 +98,11 @@ struct TrackRow: View {
             #endif
     }
 
-    /// The row's tap behaviour. `.play` lists wrap the whole row in a plain
-    /// button: tap or click anywhere to play. `.select` lists own the single
-    /// tap — list selection on album/playlist details, Songs, Favourites, and
-    /// Downloads — so the row is bare and playback happens on a deliberate
-    /// second gesture: a double-click on macOS, and on iOS a tap while the
-    /// list is NOT in edit mode (in edit mode the tap toggles the row's
-    /// checkmark, so the label must not compete with it as a button).
+    /// The row's tap behaviour. Browse-only sessions get a bare label — no
+    /// playback to offer. Otherwise `.play` lists (and every tvOS row) wrap
+    /// the label in a plain button with the row's own context menu, while
+    /// `.select` lists on macOS and iOS keep the row bare: the List's native
+    /// selection interactions own the click, the tap and the menu.
     @ViewBuilder private var playTarget: some View {
         if session.isBrowseOnly {
             rowLabel
@@ -132,27 +115,56 @@ struct TrackRow: View {
     }
 
     @ViewBuilder private var interactiveRow: some View {
+        #if os(tvOS)
+        playButton
+            .contextMenu { rowMenu }
+            .sheet(isPresented: $isAddingToPlaylist) {
+                PlaylistSheet(source: .tracks([track]))
+            }
+            .sheet(isPresented: $isPresentingLyrics) { LyricsView(track: track) }
+        #else
         switch tapBehavior {
         case .play:
             playButton
+                .contextMenu { rowMenu }
+                .sheet(isPresented: $isAddingToPlaylist) {
+                    PlaylistSheet(source: .tracks([track]))
+                }
+                .sheet(isPresented: $isPresentingLyrics) { LyricsView(track: track) }
+                .sheet(isPresented: $isPresentingShare) { ItemShareDialog(item: track) }
         case .select:
-            #if os(iOS)
-            if editMode?.wrappedValue == .active {
-                rowLabel
-            } else {
-                playButton
-            }
-            #else
             rowLabel
-                .onTapGesture(count: 2, perform: onPlay)
-            #endif
         }
+        #endif
     }
 
     private var playButton: some View {
         Button(action: onPlay) { rowLabel }
             .buttonStyle(.plain)
             .remoteFocusWrapItem(onWrapDown)
+    }
+
+    /// The menu of a row that owns its own actions — a `.play` list's row, or
+    /// any tvOS row — acting on this track alone.
+    @ViewBuilder private var rowMenu: some View {
+        #if os(tvOS)
+        TrackContextMenu(
+            tracks: [track],
+            onPlay: onPlay,
+            onRemoveFromPlaylist: onRemoveFromPlaylist,
+            onAddToPlaylist: { _ in isAddingToPlaylist = true },
+            onViewLyrics: { _ in isPresentingLyrics = true }
+        )
+        #else
+        TrackContextMenu(
+            tracks: [track],
+            onPlay: onPlay,
+            onRemoveFromPlaylist: onRemoveFromPlaylist,
+            onAddToPlaylist: { _ in isAddingToPlaylist = true },
+            onViewLyrics: { _ in isPresentingLyrics = true },
+            onShare: { _ in isPresentingShare = true }
+        )
+        #endif
     }
 
     private var rowLabel: some View {
@@ -234,150 +246,5 @@ struct TrackRow: View {
         content()
             .frame(width: 24, alignment: .center)
         #endif
-    }
-
-    /// The tracks the context menu acts on: the whole selection when this row
-    /// is part of it — acting on one selected row acts on all, the standard
-    /// multi-selection behaviour — otherwise this row alone. Compared by
-    /// playlist entry key so the same song twice in a playlist stays two
-    /// distinct rows.
-    private var contextTracks: [BaseItemDto] {
-        guard selectedTracks.contains(where: { $0.playlistEntryKey == track.playlistEntryKey }) else {
-            return [track]
-        }
-        return selectedTracks
-    }
-
-    /// Whether every track the menu acts on is favourited — the menu then
-    /// removes the favourite from all; otherwise it adds the missing ones.
-    private var allFavourite: Bool { contextTracks.allSatisfy(favourites.isFavourite) }
-    #if !os(tvOS)
-    private var allDownloaded: Bool { contextTracks.allSatisfy(downloads.isDownloaded) }
-    #endif
-
-    @ViewBuilder private var playbackAndPlaylistActions: some View {
-        Button { onPlay() } label: { Label("Play", systemImage: "play.fill") }
-        Button { playbackRouter.surface.playNext(contextTracks) } label: { Label("Play Next", systemImage: "text.insert") }
-        Button { playbackRouter.surface.addToQueue(contextTracks) } label: { Label("Add to Queue", systemImage: "text.append") }
-        // Seeded by one song, so it isn't offered for a multi-row selection.
-        if contextTracks.count == 1 {
-            InstantMixButton(item: track)
-        }
-
-        AddToPlaylistButton(isPresented: $isAddingToPlaylist)
-
-        // The song option covers the selection the row belongs to; the
-        // album and artist options stay the row's own, as its navigation
-        // buttons do.
-        BanMenu(item: track, selectedSongIds: contextTracks.compactMap(\.id))
-
-        if let onRemoveFromPlaylist {
-            Button(role: .destructive, action: onRemoveFromPlaylist) {
-                Label("Remove from Playlist", systemImage: "minus.circle")
-            }
-        }
-    }
-
-    @ViewBuilder private var contextMenu: some View {
-        if !session.isBrowseOnly { playbackAndPlaylistActions }
-
-        // The artist and album pages load from the server, as do the
-        // lyrics, so browsing downloads doesn't offer them — the rule
-        // Instant Mix follows. They always mean the row's own song, whatever
-        // the selection. Lyrics stay in the menu for a song the server has
-        // none for, disabled, like the now playing screen's lyrics button.
-        if !offlineBrowsing {
-            Divider()
-            ForEach(track.artistNavigationItems) { artist in
-                Button { navigator.open(artist) } label: {
-                    Label(artist.displayName, systemImage: "person")
-                }
-            }
-            if let album = track.albumNavigationItem {
-                Button { navigator.open(album) } label: {
-                    Label(album.displayName, systemImage: "record.circle.fill")
-                }
-            }
-            Button { presentLyrics() } label: {
-                Label("View Lyrics", systemImage: "quote.bubble")
-            }
-            .disabled(!track.supportsLyrics)
-        }
-
-        if !session.isBrowseOnly {
-            Divider()
-            Button { toggleFavourites() } label: {
-                Label(allFavourite ? "Remove from Favourites" : "Add to Favourites",
-                      systemImage: allFavourite ? "heart.slash" : "heart")
-            }
-            .disabled(contextTracks.contains { favourites.isBusy($0) })
-        }
-        #if !os(tvOS)
-        // One song has a link to share; a multi-row selection doesn't —
-        // the rule Instant Mix follows. No share sheet on tvOS either.
-        if contextTracks.count == 1 {
-            Divider()
-            Button { presentShareDialog() } label: {
-                Label("Share…", systemImage: "square.and.arrow.up")
-            }
-            .disabled(track.id == nil || session.currentUser == nil)
-        }
-        if session.canDownload { downloadAction }
-        #endif
-    }
-
-    #if !os(tvOS)
-    @ViewBuilder private var downloadAction: some View {
-        Divider()
-        Button {
-            if allDownloaded {
-                for track in contextTracks { downloads.remove(track) }
-            } else {
-                for track in contextTracks where !downloads.isDownloaded(track) {
-                    downloads.download(track)
-                }
-            }
-        } label: {
-            Label(
-                allDownloaded ? "Remove Download" : "Download",
-                systemImage: allDownloaded ? "arrow.down.circle.fill" : "arrow.down.circle"
-            )
-        }
-        .disabled(contextTracks.contains { downloads.isBusy($0) })
-    }
-    #endif
-
-    /// Favourites every track the menu acts on: removes the favourite from
-    /// all when all are favourited, otherwise adds only the missing ones (a
-    /// mixed selection keeps its favourites rather than flipping them off).
-    private func toggleFavourites() {
-        if allFavourite {
-            for track in contextTracks { favourites.toggle(track) }
-        } else {
-            for track in contextTracks where !favourites.isFavourite(track) {
-                favourites.toggle(track)
-            }
-        }
-    }
-
-    private func presentLyrics() {
-        Task {
-            await Self.waitForPresentationDismissal()
-            isPresentingLyrics = true
-        }
-    }
-
-    #if !os(tvOS)
-    private func presentShareDialog() {
-        Task {
-            await Self.waitForPresentationDismissal()
-            isPresentingShare = true
-        }
-    }
-    #endif
-
-    /// Presentations raised in the same turn as a dismissing menu are swallowed.
-    private static func waitForPresentationDismissal() async {
-        try? await Task.sleep(for: .milliseconds(300))
     }
 }

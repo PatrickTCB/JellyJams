@@ -283,16 +283,15 @@ struct DownloadsView: View {
 
     @ViewBuilder
     private var songsList: some View {
-        // Resolved once; `songs` re-derives the downloaded list and
-        // `selectedSongs` filters it, so naming them inside the `ForEach`
-        // would redo that work per row.
+        // Resolved once; `songs` re-derives the downloaded list, so naming it
+        // inside the `ForEach` would redo that work per row.
         let tracks = songs
-        let selected = selectedSongs
+        let entries = TrackEntry.rows(tracks)
         List(selection: $songSelection) {
             TVScrollingBarSlot()
             Section {
-                ForEach(TrackEntry.rows(tracks)) { entry in
-                    TrackRow(track: entry.item, showArtwork: true, selectedTracks: songSelection.contains(entry.id) ? selected : []) {
+                ForEach(entries) { entry in
+                    TrackRow(track: entry.item, showArtwork: true) {
                         playbackRouter.surface.play(tracks, startAt: tracks.firstIndex { $0.id == entry.item.id } ?? 0)
                     }
                 }
@@ -303,6 +302,11 @@ struct DownloadsView: View {
             }
         }
         .listStyle(.plain)
+        #if !os(tvOS)
+        // The native selection interactions: click to select, double-click to
+        // play, and a context menu that acts on the whole selection.
+        .trackListContextMenu(entries: entries)
+        #endif
         .shiftArrowSelection($songSelection, ids: songs.compactMap(\.id))
         .onKeyPress(.escape) {
             songSelection = []

@@ -31,10 +31,11 @@ struct TrackListDetail: View {
     /// The selected rows — playlist entries keyed by entry id
     /// (`playlistItemID`), which stays unique even when the same song is in
     /// the playlist twice; album rows by track id. Selection exists on every
-    /// collection (click to select, double-click to play) for multi-track
-    /// actions; only server-backed playlists also support removal and
-    /// reordering, since albums are disc/track sorted and downloaded
-    /// collections are offline copies.
+    /// collection — the List's native interactions handle it (click to
+    /// select, double-click to play on macOS; tap to play, edit mode to
+    /// select on iOS) — for multi-track actions; only server-backed playlists
+    /// also support removal and reordering, since albums are disc/track
+    /// sorted and downloaded collections are offline copies.
     @State private var selection: Set<String> = []
     /// True while a drag's server replay is still settling, so a second
     /// drag can't race the first one's POSTs and interleave the sequences.
@@ -63,6 +64,9 @@ struct TrackListDetail: View {
     }
 
     var body: some View {
+        // Resolved once for the rows and the selection menu: `trackEntries`
+        // re-derives — and for albums re-sorts — the whole list.
+        let entries = trackEntries
         List(selection: $selection) {
             Section {
                 header
@@ -77,7 +81,7 @@ struct TrackListDetail: View {
             }
 
             Section {
-                trackRows
+                trackRows(entries: entries)
             }
 
             if showsGenres {
@@ -114,6 +118,16 @@ struct TrackListDetail: View {
             }
         }
         .listStyle(.plain)
+        #if !os(tvOS)
+        // The native selection interactions: click to select, double-click to
+        // play, and a context menu that acts on the whole selection. tvOS
+        // rows keep their press-to-play button and per-row menu.
+        .trackListContextMenu(
+            entries: entries,
+            source: headerItem,
+            onRemoveFromPlaylist: isEditablePlaylist ? { removeEntries($0) } : nil
+        )
+        #endif
         // Hosted on the list, not the header cover: the cover lives inside a
         // `ViewThatFits` whose candidates swap as the page resizes, and a
         // sheet hosted by the losing candidate would leave with it.
@@ -260,47 +274,46 @@ struct TrackListDetail: View {
     /// snap straight back, and downloaded collections are offline copies
     /// whose order no server call would change.
     ///
-    /// `entries`, `items` and `selected` are resolved once here and passed
-    /// down: `tracks` and `selectedTracks` are computed properties, and a
-    /// `row(...)` call that names them re-evaluates — and for albums
-    /// re-sorts — the whole list once *per row*, which is what made a
-    /// 100-track album stutter.
+    /// `entries` and `items` are resolved once by the body and passed down:
+    /// a `row(...)` call that re-derived them would — for albums — re-sort
+    /// the whole list once *per row*, which is what made a 100-track album
+    /// stutter. Selection never reaches the rows at all: the List's native
+    /// interactions own it, so a selection change leaves every row's inputs
+    /// untouched.
     @ViewBuilder
-    private var trackRows: some View {
-        let entries = trackEntries
+    private func trackRows(entries: [TrackEntry]) -> some View {
         let items = entries.map(\.item)
-        let selected = selectedTracks
         if isEditablePlaylist {
-            playlistRows(entries: entries, items: items, selected: selected)
+            playlistRows(entries: entries, items: items)
         } else {
             ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
-                row(entry.item, at: index, in: items, selected: selection.contains(entry.id) ? selected : [])
+                row(entry.item, at: index, in: items)
             }
         }
     }
 
     /// A server-backed playlist's rows: reorderable, with the single tap
-    /// belonging to selection. iOS uses the reordering API — a drag carries
-    /// the whole checkmark selection and stacks the previews under the
-    /// finger — while macOS keeps `onMove`, where dragging any selected row
-    /// moves the whole selection together with AppKit's native multi-row
-    /// drag image.
+    /// belonging to the List's native selection interactions. iOS uses the
+    /// reordering API — a drag carries the whole checkmark selection and
+    /// stacks the previews under the finger — while macOS keeps `onMove`,
+    /// where dragging any selected row moves the whole selection together
+    /// with AppKit's native multi-row drag image.
     @ViewBuilder
-    private func playlistRows(entries: [TrackEntry], items: [BaseItemDto], selected: [BaseItemDto]) -> some View {
+    private func playlistRows(entries: [TrackEntry], items: [BaseItemDto]) -> some View {
         #if os(iOS)
         ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
-            row(entry.item, at: index, in: items, selected: selection.contains(entry.id) ? selected : [])
+            row(entry.item, at: index, in: items)
         }
         .reorderable()
         #elseif os(macOS)
         ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
-            row(entry.item, at: index, in: items, selected: selection.contains(entry.id) ? selected : [])
+            row(entry.item, at: index, in: items)
         }
         .onMove(perform: move)
         #else
         // tvOS has no drag-to-reorder; the rows play on select.
         ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
-            row(entry.item, at: index, in: items, selected: selection.contains(entry.id) ? selected : [])
+            row(entry.item, at: index, in: items)
         }
         #endif
     }
@@ -316,16 +329,13 @@ struct TrackListDetail: View {
         tracks.compactMap { TrackEntry(id: $0.playlistItemID ?? $0.id, item: $0) }
     }
 
-    /// One track row. `items` and `selected` come in precomputed from the
-    /// rows' builder — never re-derived here. `selected` arrives only for
-    /// rows that are part of the selection, so a selection change leaves the
-    /// other rows' inputs untouched and the List skips them.
-    private func row(_ track: BaseItemDto, at index: Int, in items: [BaseItemDto], selected: [BaseItemDto]) -> some View {
+    /// One track row. `items` comes in precomputed from the rows' builder —
+    /// never re-derived here.
+    private func row(_ track: BaseItemDto, at index: Int, in items: [BaseItemDto]) -> some View {
         TrackRow(
             track: track,
             showArtwork: showArtworkInRows,
             tapBehavior: rowTapBehavior,
-            selectedTracks: selected,
             onRemoveFromPlaylist: isEditablePlaylist ? { removeFromPlaylist(track) } : nil,
             onWrapDown: focusBottom == .tracks && index == items.count - 1 ? { isTopFocused = true } : nil
         ) {
@@ -545,11 +555,21 @@ struct TrackListDetail: View {
     }
 
     private func removeFromPlaylist(_ track: BaseItemDto) {
-        guard isEditablePlaylist, let entryId = track.playlistItemID else { return }
+        removeEntries([track])
+    }
+
+    /// Removes the entries the selection menu acts on — the whole selection
+    /// on macOS, and on iOS also the single row a long-press targeted.
+    private func removeEntries(_ tracks: [BaseItemDto]) {
+        removeEntryIds(tracks.compactMap(\.playlistItemID))
+    }
+
+    private func removeEntryIds(_ entryIds: [String]) {
+        guard isEditablePlaylist, !entryIds.isEmpty else { return }
         Task {
-            // Failed removes surface as the track simply surviving the
+            // Failed removes surface as the tracks simply surviving the
             // reload; no separate error UI.
-            try? await playlistStore.removeFromPlaylist(playlistId: headerItem.id, entryIds: [entryId])
+            try? await playlistStore.removeFromPlaylist(playlistId: headerItem.id, entryIds: entryIds)
             await reload()
         }
     }
@@ -651,12 +671,7 @@ struct TrackListDetail: View {
         guard !entryIds.isEmpty else { return }
         selection = []
         removePresses += 1
-        Task {
-            // Failed removes surface as the tracks simply surviving the
-            // reload; no separate error UI.
-            try? await playlistStore.removeFromPlaylist(playlistId: headerItem.id, entryIds: entryIds)
-            await reload()
-        }
+        removeEntryIds(entryIds)
     }
 
     /// One single-entry move the server must perform to replay a drag.

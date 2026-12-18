@@ -56,19 +56,18 @@ struct SongsView: View {
     /// bar button and each row is its own focus target. The other platforms
     /// keep the List and its selection machinery.
     @ViewBuilder private var container: some View {
-        // Resolved once: `TrackEntry.rows` and `selectedTracks` re-derive the
-        // whole list, and a `TrackRow` call naming them inside the `ForEach`
-        // would do that work once per row. `items` is built from `entries`
-        // rather than `model.items` so each row's index lines up with the
-        // list it plays, even if an id-less item was dropped.
+        // Resolved once: `TrackEntry.rows` re-derives the whole list, and a
+        // `TrackRow` call naming it inside the `ForEach` would do that work
+        // once per row. `items` is built from `entries` rather than
+        // `model.items` so each row's index lines up with the list it plays,
+        // even if an id-less item was dropped.
         let entries = TrackEntry.rows(model.items)
         let items = entries.map(\.item)
-        let selected = selectedTracks
         #if os(tvOS)
         ScrollView {
             TVScrollingBarSlot()
             LazyVStack(alignment: .leading, spacing: 12) {
-                rows(entries: entries, items: items, selected: selected)
+                rows(entries: entries, items: items)
                 footer
             }
             .padding(.horizontal)
@@ -77,10 +76,13 @@ struct SongsView: View {
         #else
         List(selection: $selection) {
             TVScrollingBarSlot()
-            rows(entries: entries, items: items, selected: selected)
+            rows(entries: entries, items: items)
             footer
         }
         .listStyle(.plain)
+        // The native selection interactions: click to select, double-click to
+        // play, and a context menu that acts on the whole selection.
+        .trackListContextMenu(entries: entries)
         .shiftArrowSelection($selection, ids: model.items.compactMap(\.id))
         .onKeyPress(.escape) {
             selection = []
@@ -97,9 +99,9 @@ struct SongsView: View {
     /// optional, and a String?-keyed row never matches a Set<String>
     /// selection.
     @ViewBuilder
-    private func rows(entries: [TrackEntry], items: [BaseItemDto], selected: [BaseItemDto]) -> some View {
+    private func rows(entries: [TrackEntry], items: [BaseItemDto]) -> some View {
         ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
-            TrackRow(track: entry.item, showArtwork: true, tapBehavior: rowTapBehavior, selectedTracks: selection.contains(entry.id) ? selected : []) {
+            TrackRow(track: entry.item, showArtwork: true, tapBehavior: rowTapBehavior) {
                 playbackRouter.surface.play(items, startAt: index)
             }
             .remotePlayAction { playbackRouter.surface.play(items, startAt: index) }

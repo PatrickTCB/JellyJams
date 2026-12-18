@@ -84,7 +84,7 @@ struct ItemContextMenu: ViewModifier {
 
         Divider()
 
-        AddToPlaylistButton(isPresented: $isAddingToPlaylist)
+        AddToPlaylistButton { isAddingToPlaylist = true }
 
         // Bans only appear for items that can be banned (albums and artists —
         // not playlists or genres), and only while the backend can take them.

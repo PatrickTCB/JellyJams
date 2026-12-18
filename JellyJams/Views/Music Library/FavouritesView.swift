@@ -128,13 +128,12 @@ struct FavouritesView: View {
         // list it plays, even if an id-less item was dropped.
         let entries = TrackEntry.rows(songs.items)
         let items = entries.map(\.item)
-        let selected = selectedSongs
         #if os(tvOS)
         ScrollView {
             TVScrollingBarSlot()
             Section {
                 LazyVStack(alignment: .leading, spacing: 12) {
-                    songRows(entries: entries, items: items, selected: selected)
+                    songRows(entries: entries, items: items)
                     songsFooter
                 }
                 .padding(.horizontal)
@@ -147,13 +146,16 @@ struct FavouritesView: View {
         List(selection: $songSelection) {
             TVScrollingBarSlot()
             Section {
-                songRows(entries: entries, items: items, selected: selected)
+                songRows(entries: entries, items: items)
                 songsFooter
             } header: {
                 songsCountHeader
             }
         }
         .listStyle(.plain)
+        // The native selection interactions: click to select, double-click to
+        // play, and a context menu that acts on the whole selection.
+        .trackListContextMenu(entries: entries)
         .shiftArrowSelection($songSelection, ids: songs.items.compactMap(\.id))
         .onKeyPress(.escape) {
             songSelection = []
@@ -167,9 +169,9 @@ struct FavouritesView: View {
 
     /// The song rows, shared by both containers.
     @ViewBuilder
-    private func songRows(entries: [TrackEntry], items: [BaseItemDto], selected: [BaseItemDto]) -> some View {
+    private func songRows(entries: [TrackEntry], items: [BaseItemDto]) -> some View {
         ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
-            TrackRow(track: entry.item, showArtwork: true, tapBehavior: rowTapBehavior, selectedTracks: songSelection.contains(entry.id) ? selected : []) {
+            TrackRow(track: entry.item, showArtwork: true, tapBehavior: rowTapBehavior) {
                 playbackRouter.surface.play(items, startAt: index)
             }
             .remotePlayAction { playbackRouter.surface.play(items, startAt: index) }
