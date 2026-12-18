@@ -31,6 +31,7 @@ final class AppServices {
     let bans = BanStore()
     let queueExtender = QueueExtender()
     let settingsPresentation = SettingsPresentation()
+    let searchPresentation = SearchPresentation()
     let preferences = PreferencesStore()
     let downloads = DownloadStore()
     let pinnedItems = PinnedItemsStore()
