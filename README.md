@@ -24,6 +24,10 @@ There are a couple of features that require my [Jelly Jams Backend](https://gith
 
 It's a music player. You've got all the basics for library navigation, Quick Connect sign-in (with QR codes on Apple TV and multi-user tvOS profile support), synced lyrics, Instant Mix, pinned Home items, loudness normalization, and more. The list below highlights the features I think are the most fun.
 
+### Queue and lyrics while browsing (macOS, iPadOS & iOS)
+
+Open the inspector from the mini player, or choose **Queue** or **Lyrics** in Now Playing to open that tab directly. On Mac and in wide iPad windows, you can keep the queue open while adding songs from different albums, or follow along with the lyrics as you browse. In compact windows, the inspector opens as a sheet. **View Lyrics** in a song's context menu opens a separate sheet that stays on that song.
+
 ### Handover & Apple Handoff
 
 Control or move playback across your devices on the local network — even across different Apple IDs, as long as they're signed into the same Jellyfin account. Pick another active device from
@@ -95,6 +99,7 @@ I'm a huge keyboard shortcut guy. These are on top of normal media key controls 
 | ⌘← | Previous track |
 | ⌘⇧S | Toggle shuffle |
 | ⌘⇧R | Cycle repeat mode |
+| ⌃⌘I | Show or hide the Queue and Lyrics inspector |
 | ⌘N | New playlist (or new mixtape in Mixtapes) |
 | ⌘R | Refresh current view |
 | ⌘, | Open Settings |
