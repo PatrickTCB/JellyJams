@@ -24,6 +24,14 @@ final class FavouriteStore {
     private var inFlight: [String: Bool] = [:]
     private(set) var errorMessage: String?
 
+    /// A confirmed addition or a gap in notifications can put new items in
+    /// the favourite collection lists. A removal needs no extra server read.
+    private(set) var collectionRevision = 0
+
+    var confirmedRemovals: Set<String> {
+        Set(overrides.compactMap { $0.value ? nil : $0.key })
+    }
+
     @ObservationIgnored private var client: JellyfinService?
     /// A tap or live update during a background read takes precedence over it.
     @ObservationIgnored private var refreshingIDs: Set<String> = []
@@ -58,14 +66,20 @@ final class FavouriteStore {
         for (id, data) in changes.byID {
             guard let value = data.isFavorite else { continue }
             refreshingIDs.remove(id)
-            if overrides[id] != value { overrides[id] = value }
+            guard overrides[id] != value else { continue }
+            overrides[id] = value
+            // Socket messages don't say what kind of item changed. Ignore
+            // the routine negative favourite flags sent with play counts.
+            if value, inFlight[id] == nil { collectionRevision += 1 }
         }
     }
 
     /// Reconcile missed changes without ever falling back to the stale copy
     /// in a queue, search result or download. Failed reads are inconclusive.
     func revalidate() async {
-        guard let client, !overrides.isEmpty else { return }
+        guard let client else { return }
+        collectionRevision += 1
+        guard !overrides.isEmpty else { return }
         refreshingIDs = Set(overrides.keys).subtracting(inFlight.keys)
         let states = try? await client.favouriteStates(for: Array(refreshingIDs))
         guard !Task.isCancelled, self.client === client else { return }
@@ -98,6 +112,9 @@ final class FavouriteStore {
                 try await client.setFavourite(itemId: id, isFavorite: newValue)
                 guard self.client === client else { return }
                 overrides[key] = newValue
+                if newValue, let type = item.itemType, [.musicAlbum, .musicArtist, .playlist].contains(type) {
+                    collectionRevision += 1
+                }
             } catch {
                 guard self.client === client else { return }
                 if !error.isCancellation {

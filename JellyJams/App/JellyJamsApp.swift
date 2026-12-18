@@ -65,9 +65,7 @@ struct JellyJamsApp: App {
         #if os(macOS)
         // Don't start the updater during test runs: its scheduled checks and
         // installer services have no place in a test host.
-        let runningTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
-            || ProcessInfo.processInfo.environment["XCTestSessionIdentifier"] != nil
-        updaterController = SPUStandardUpdaterController(startingUpdater: !runningTests, updaterDelegate: nil, userDriverDelegate: nil)
+        updaterController = SPUStandardUpdaterController(startingUpdater: !AppServices.runningTests, updaterDelegate: nil, userDriverDelegate: nil)
         #endif
     }
 
@@ -93,7 +91,12 @@ struct JellyJamsApp: App {
                 .environment(services.linkRouter)
                 .onChange(of: scenePhase, initial: true) { previous, phase in
                     services.handover.isForeground = phase == .active
-                    if phase == .active, previous != .active { services.updates.retryIfNeeded() }
+                    if phase == .active, previous != .active {
+                        services.updates.retryIfNeeded()
+                        #if !os(tvOS)
+                        services.spotlight?.refreshIfNeeded()
+                        #endif
+                    }
                 }
         }
         #if !os(tvOS)

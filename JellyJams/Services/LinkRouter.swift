@@ -1,9 +1,12 @@
 import Foundation
 import Observation
+#if !os(tvOS)
+import CoreSpotlight
+#endif
 
-/// Opens `jellyjams://` links (see ``ItemLink``): play the named item, or
-/// navigate to it. Owned by ``AppServices`` and fed by `onOpenURL` on
-/// ``RootContainerView``; the signed-in session is checked at open time, so
+/// Opens `jellyjams://` links (see ``ItemLink``) and Spotlight results:
+/// play the named item, or navigate to it. Owned by ``AppServices``;
+/// the signed-in session is checked at open time, so
 /// a link that arrives while signed out reports that rather than vanishing.
 /// In-app jumps to a library page (``PlayerView``'s artwork and artist
 /// credit) stage through ``navigate(to:)`` directly, with no link to resolve.
@@ -24,6 +27,7 @@ final class LinkRouter {
     struct PendingNavigation: Equatable {
         let section: LibrarySection
         let item: BaseItemDto
+        var download: DownloadedGroupRef?
     }
 
     /// The item a link asked to open, waiting for its section's stack to
@@ -57,6 +61,40 @@ final class LinkRouter {
         openTask = Task { await open(link) }
     }
 
+    #if !os(tvOS)
+    /// A Spotlight result belongs to a single account. Songs have no detail
+    /// page, so selecting one plays the saved track. A downloaded collection
+    /// opens its offline detail, even on a cold launch before the first ping.
+    @discardableResult
+    func handleSpotlight(_ activity: NSUserActivity, downloads: DownloadStore) -> Bool {
+        guard activity.activityType == CSSearchableItemActionType,
+              let identifier = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String,
+              let id = SpotlightItem.ID(identifier: identifier),
+              let user = session.currentUser, let client = session.client,
+              id.account == SpotlightItem.ID.account(for: user) else { return false }
+
+        openTask?.cancel()
+        if id.kind == .song {
+            guard session.canDownload, let track = downloads.downloadedTrack(id: id.itemID)
+                ?? downloads.entries.values.first(where: { $0.track.id?.jellyfinID == id.itemID })?.track else {
+                errorMessage = Self.itemUnavailableMessage
+                return true
+            }
+            playbackRouter.surface.play([track])
+        } else if session.canDownload, let kind = id.kind.groupKind,
+                  let group = downloads.groups(kind: kind).first(where: { $0.id.jellyfinID == id.itemID }) {
+            pendingNavigation = PendingNavigation(section: .downloads, item: group.item, download: DownloadedGroupRef(group))
+        } else {
+            let link = ItemLink(serverId: user.serverId, itemId: id.itemID)
+            openTask = Task {
+                guard session.client === client else { return }
+                await open(link)
+            }
+        }
+        return true
+    }
+    #endif
+
     /// Called by the stack that pushed ``pendingNavigation``.
     func completePendingNavigation() {
         pendingNavigation = nil
@@ -66,7 +104,17 @@ final class LinkRouter {
         errorMessage = nil
     }
 
+    /// A result can arrive before a window exists to consume it. It must
+    /// never be pushed into a later account's navigation stack.
+    func reset() {
+        openTask?.cancel()
+        openTask = nil
+        pendingNavigation = nil
+        errorMessage = nil
+    }
+
     private func open(_ link: ItemLink) async {
+        guard !Task.isCancelled else { return }
         guard let user = session.currentUser, let client = session.client else {
             errorMessage = "You need to be signed in to open this link."
             return
@@ -77,18 +125,19 @@ final class LinkRouter {
         }
 
         do {
-            guard let item = try await client.item(byId: link.itemId) else {
+            let resolved = try await client.item(byId: link.itemId)
+            guard !Task.isCancelled, session.client === client else { return }
+            guard let item = resolved else {
                 errorMessage = Self.itemUnavailableMessage
                 return
             }
-            guard !Task.isCancelled else { return }
             if link.startPlayback && !client.policy.isBrowseOnly {
                 try await play(item, client: client)
             } else {
                 navigate(to: item)
             }
         } catch {
-            guard !error.isCancellation, !Task.isCancelled else { return }
+            guard !error.isCancellation, !Task.isCancelled, session.client === client else { return }
             errorMessage = error.userFacingMessage
         }
     }

@@ -62,7 +62,11 @@ struct LibraryNavigationStack<Root: View>: View {
             if hostedSections.count > 1 {
                 navigator.path.append(pending.section)
             }
-            navigator.open(pending.item)
+            if let download = pending.download {
+                navigator.path.append(download)
+            } else {
+                navigator.open(pending.item)
+            }
             linkRouter.completePendingNavigation()
         }
     }

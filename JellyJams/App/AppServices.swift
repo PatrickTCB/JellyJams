@@ -1,5 +1,8 @@
 import Foundation
 import Observation
+#if !os(tvOS)
+import CoreSpotlight
+#endif
 #if os(iOS)
 import AppIntents
 #endif
@@ -16,6 +19,8 @@ import AppIntents
 @MainActor
 final class AppServices {
     static let shared = AppServices()
+    static let runningTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        || ProcessInfo.processInfo.environment["XCTestSessionIdentifier"] != nil
 
     let session = SessionStore()
     let player = PlayerController()
@@ -34,6 +39,9 @@ final class AppServices {
     let handover: HandoverService
     let linkRouter: LinkRouter
     let updates: JellyfinUpdates
+    #if !os(tvOS)
+    let spotlight: SpotlightIndexer?
+    #endif
 
     /// The signed-in state the graph was last wired for, so wiring re-runs on
     /// every transition but never twice for the same state.
@@ -55,6 +63,17 @@ final class AppServices {
             session: session, cache: libraryCache, favourites: favourites,
             playlists: playlistStore, downloads: downloads, handover: handover
         )
+        #if !os(tvOS)
+        // A test host must never publish or clear the user's real results.
+        if !Self.runningTests, CSSearchableIndex.isIndexingAvailable() {
+            spotlight = SpotlightIndexer(
+                session: session, downloads: downloads, pins: pinnedItems,
+                favourites: favourites, cache: libraryCache
+            )
+        } else {
+            spotlight = nil
+        }
+        #endif
 
         // Wiring follows the signed-in state wherever it changes, including
         // sign-in and sign-out that happen with no UI on screen. A change
@@ -235,6 +254,7 @@ final class AppServices {
     /// everything it holds, until the backend's own Sign Out deletes it —
     /// this app simply stops remembering it exists.
     private func forgetEverything() {
+        linkRouter.reset()
         preferences.forgetEverything()
         pinnedItems.forgetEverything()
         player.forgetEverything()
