@@ -171,6 +171,12 @@ extension DownloadStore {
     /// songs have all been deleted still lists, showing none downloaded — the
     /// membership is the download, and its cover came with it.
     func downloadedPlaylists() -> [DownloadGroup] {
+        Self.downloadedPlaylists(playlists, entries: entries)
+    }
+
+    // The same groupings back Downloads and Spotlight. The latter works from
+    // a snapshot of the manifest on a background task.
+    nonisolated static func downloadedPlaylists(_ playlists: [String: PlaylistRecord], entries: [String: Entry]) -> [DownloadGroup] {
         playlists.values.map { record in
             DownloadGroup(
                 id: record.id,
@@ -198,6 +204,10 @@ extension DownloadStore {
     /// album attribution and name-sorted. Includes albums that surfaced from a
     /// single song, reported partially downloaded.
     func downloadedAlbums() -> [DownloadGroup] {
+        Self.downloadedAlbums(in: entries)
+    }
+
+    nonisolated static func downloadedAlbums(in entries: [String: Entry]) -> [DownloadGroup] {
         var members: [String: [Entry]] = [:]
         for entry in entries.values {
             guard let key = Self.albumKey(of: entry.track) else { continue }
@@ -228,10 +238,20 @@ extension DownloadStore {
     /// attribution rather than stored — so downloading any song of an artist's
     /// surfaces them here, and removing the last one drops them again.
     func downloadedArtists() -> [DownloadGroup] {
+        Self.downloadedArtists(from: downloadedAlbums(), artwork: artworkEntries)
+    }
+
+    nonisolated static func downloadedArtists(from albums: [DownloadGroup], artwork: [String: ArtworkEntry]) -> [DownloadGroup] {
         var albumsByArtist: [String: [DownloadGroup]] = [:]
-        for album in downloadedAlbums() {
+        for album in albums {
             for key in album.artistKeys {
                 albumsByArtist[key, default: []].append(album)
+            }
+        }
+        var pictures: [String: [String]] = [:]
+        for (key, image) in artwork {
+            if let id = image.ownerItemID, albumsByArtist[id] != nil {
+                pictures[id, default: []].append(key)
             }
         }
         return albumsByArtist.compactMap { key, albums in
@@ -251,23 +271,12 @@ extension DownloadStore {
                 downloadedSongs: albums.reduce(0) { $0 + $1.downloadedSongs },
                 totalSongs: nil,
                 isExplicit: albums.contains { $0.isExplicit },
-                artworkKeys: artistArtworkKeys(forArtistID: key) + lead.artworkKeys,
+                artworkKeys: (pictures[key] ?? []).sorted() + lead.artworkKeys,
                 artistKeys: [key],
                 mostRecentOrder: albums.map(\.mostRecentOrder).max() ?? 0
             )
         }
         .sorted { $0.title < $1.title }
-    }
-
-    /// The manifest keys the artist's own picture is filed under: every entry
-    /// the artist item owns, sorted for a deterministic order. Superseding
-    /// keeps an artist to one picture, so this is normally empty or a single
-    /// key.
-    private func artistArtworkKeys(forArtistID id: String) -> [String] {
-        artworkEntries
-            .filter { $0.value.ownerItemID == id }
-            .map { $0.key }
-            .sorted()
     }
 
     /// The downloaded albums attributed to `artistID` — an id, or an artist name
@@ -314,7 +323,7 @@ extension DownloadStore {
 
     /// The key a track's album groups under: the server's album id when it sent
     /// one, the album name otherwise.
-    static func albumKey(of track: BaseItemDto) -> String? {
+    nonisolated static func albumKey(of track: BaseItemDto) -> String? {
         if let albumID = track.albumID, !albumID.isEmpty { return albumID }
         if let album = track.album, !album.isEmpty { return album }
         return nil
@@ -352,7 +361,7 @@ extension DownloadStore {
     /// album's own Date Added is never on disk — only the songs' are — so the
     /// earliest of theirs stands in: an album entered the library when its
     /// first song did, which is what the Downloads grid's Date Added sort reads.
-    private static func albumItem(key: String, members: [Entry], total: Int?, artistKeys: Set<String>) -> BaseItemDto {
+    private nonisolated static func albumItem(key: String, members: [Entry], total: Int?, artistKeys: Set<String>) -> BaseItemDto {
         guard let lead = members.first?.track else {
             return BaseItemDto(id: key, name: key, type: .musicAlbum)
         }

@@ -230,7 +230,7 @@ extension DownloadStore {
     /// The keys a legacy manifest could have saved this song's artwork under,
     /// most album-like first and in a stable order: v2 paired the album id with
     /// the song's own image tag, v1 keyed files by tag alone.
-    static func legacyArtworkKeys(for track: BaseItemDto) -> [String] {
+    nonisolated static func legacyArtworkKeys(for track: BaseItemDto) -> [String] {
         let owners = [track.albumID, track.id].compactNamed()
         let tags = [track.albumPrimaryImageTag, track.primaryImageTag].compactNamed()
         var keys: [String] = []
@@ -249,7 +249,7 @@ extension DownloadStore {
     /// every track its own download and its own key. Pairing a track's tag with
     /// the album's id — which v2 did — is the same mistake from the other side,
     /// and is what left album and artist views with nothing to resolve.
-    static func artworkPair(for track: BaseItemDto) -> (owner: String, tag: String)? {
+    nonisolated static func artworkPair(for track: BaseItemDto) -> (owner: String, tag: String)? {
         let albumID = track.albumID.nonEmpty
         let albumTag = track.albumPrimaryImageTag.nonEmpty
         if let albumID, let albumTag { return (albumID, albumTag) }
@@ -260,7 +260,7 @@ extension DownloadStore {
 
     /// Every key `track`'s artwork could be filed under, canonical first, then
     /// the spellings older manifests wrote.
-    static func artworkKeys(for track: BaseItemDto) -> [String] {
+    nonisolated static func artworkKeys(for track: BaseItemDto) -> [String] {
         var keys: [String] = []
         if let pair = artworkPair(for: track) { keys.append(artworkKey(ownerID: pair.owner, tag: pair.tag)) }
         keys.append(contentsOf: legacyArtworkKeys(for: track))
@@ -271,7 +271,7 @@ extension DownloadStore {
     /// The keys an item's own cover is filed under: its id with its tag, then
     /// the bare tag a v1 manifest used. For albums and playlists, whose artwork
     /// is saved against the item itself.
-    static func artworkKeys(ownID: String?, tag: String?) -> [String] {
+    nonisolated static func artworkKeys(ownID: String?, tag: String?) -> [String] {
         let tag = tag.nonEmpty
         var keys: [String] = []
         if let id = ownID.nonEmpty, let tag { keys.append(artworkKey(ownerID: id, tag: tag)) }
@@ -279,7 +279,7 @@ extension DownloadStore {
         return keys
     }
 
-    static func artworkKey(ownerID: String?, tag: String) -> String {
+    nonisolated static func artworkKey(ownerID: String?, tag: String) -> String {
         guard let ownerID, !ownerID.isEmpty else { return tag }
         return "\(ownerID)|\(tag)"
     }
