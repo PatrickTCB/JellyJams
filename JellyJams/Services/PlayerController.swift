@@ -1692,6 +1692,9 @@ final class PlayerController {
     private func updateNowPlaying() {
         NowPlayingCenter.shared.update(
             item: currentItem,
+            queueIndex: currentIndex,
+            queueCount: queue.count,
+            source: playbackSource,
             isPlaying: isPlaying,
             currentTime: clock.currentTime,
             duration: clock.duration,

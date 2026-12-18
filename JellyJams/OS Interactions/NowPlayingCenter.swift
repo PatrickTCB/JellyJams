@@ -113,8 +113,19 @@ final class NowPlayingCenter {
         )
     }
 
+    /// - Parameters:
+    ///   - queueIndex: the current track's position in the queue, nil when
+    ///     nothing is loaded.
+    ///   - queueCount: how many tracks the queue holds.
+    ///   - source: the collection playback started from, when the caller
+    ///     named one — the playlist or album the system should treat as the
+    ///     playing collection, and the playlist entity Siri is given context
+    ///     about.
     func update(
         item: BaseItemDto?,
+        queueIndex: Int?,
+        queueCount: Int,
+        source: BaseItemDto?,
         isPlaying: Bool,
         currentTime: Double,
         duration: Double,
@@ -152,6 +163,33 @@ final class NowPlayingCenter {
         if let album = item.album { info[MPMediaItemPropertyAlbumTitle] = album }
         if duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = duration }
         if let track = item.indexNumber { info[MPMediaItemPropertyAlbumTrackNumber] = track }
+        if let disc = item.parentIndexNumber { info[MPMediaItemPropertyDiscNumber] = disc }
+        // MediaPlayer's genre is a single string; the server's first genre is
+        // the track's primary one.
+        if let genre = item.genres?.first { info[MPMediaItemPropertyGenre] = genre }
+        // The track's stable server identity, so the system can tell two
+        // listens of the same title apart.
+        if let id = item.id { info[MPNowPlayingInfoPropertyExternalContentIdentifier] = id }
+        if let queueIndex { info[MPNowPlayingInfoPropertyPlaybackQueueIndex] = queueIndex }
+        if queueCount > 0 { info[MPNowPlayingInfoPropertyPlaybackQueueCount] = queueCount }
+        // The collection the listen belongs to: the playlist or album it was
+        // started from, else the track's own album — the same anchor Handoff
+        // uses (see ``PlaybackHandoff/target(source:currentItem:)``).
+        if let source, let id = source.id, source.itemType == .playlist || source.itemType == .musicAlbum {
+            info[MPNowPlayingInfoCollectionIdentifier] = id
+        } else if let albumID = item.albumID {
+            info[MPNowPlayingInfoCollectionIdentifier] = albumID
+        }
+        #if os(iOS)
+        // Hand Siri and Apple Intelligence the App Intents entities behind the
+        // card, so "this song" resolves to the playing track (see
+        // ``NowPlayingEntities``). The entities are iOS-only, like the rest of
+        // the app's App Intents surface.
+        let entityIdentifiers = NowPlayingEntities.identifiers(for: item, source: source)
+        if !entityIdentifiers.isEmpty {
+            info[MPNowPlayingInfoPropertyAppEntityIdentifiers] = entityIdentifiers
+        }
+        #endif
 
         // Reuse existing artwork if neither source has changed.
         if let existing = lastInfo[MPMediaItemPropertyArtwork],
