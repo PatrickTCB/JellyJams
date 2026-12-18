@@ -8,11 +8,11 @@ import SwiftUI
 /// no edit mode at all (`EditButton` and the `editMode` environment value are
 /// unavailable there), so the queue behaves like the library's track lists:
 /// a click selects, a drag reorders, a double-click plays, and the delete key
-/// or the "Remove" toolbar button takes out the selection.
+/// or the "Remove" button takes out the selection.
 struct QueueView: View {
-    @Environment(SessionStore.self) private var session
+    var inInspector = false
+
     @Environment(PlaybackRouter.self) private var playbackRouter
-    @Environment(DownloadStore.self) private var downloads
     @Environment(\.dismiss) private var dismiss
 
     /// The queue being shown: this device's own, or the monitored session's.
@@ -34,64 +34,104 @@ struct QueueView: View {
     #endif
 
     var body: some View {
-        NavigationStack {
-            ScrollViewReader { proxy in
-                queueList
-                    .onAppear { scrollToCurrentItem(using: proxy) }
-                    .onChange(of: surface.currentIndex) { scrollToCurrentItem(using: proxy) }
-            }
-            .navigationTitle("Queue")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") { dismiss() }
-                }
-                ToolbarItem(placement: .destructiveAction) {
-                    Button(role: .destructive) {
-                        surface.clearUpcoming()
-                        clearPresses += 1
-                        if surface.queue.isEmpty { dismiss() }
-                    } label: {
-                        Label("Clear", systemImage: "trash")
+        Group {
+            if inInspector {
+                // Keep the actions in the column so they never take over the
+                // toolbar of the album or playlist being browsed.
+                VStack(spacing: 0) {
+                    queue.listStyle(.plain)
+                    Divider()
+                    HStack {
+                        #if os(macOS)
+                        removeButton
+                        #endif
+                        Spacer()
+                        clearButton
                     }
-                    .disabled(surface.queue.isEmpty)
+                    .padding()
                 }
-                #if os(macOS)
-                if !selectedQueueOffsets.isEmpty {
-                    ToolbarItem {
-                        Button(role: .destructive) {
-                            surface.removeFromQueue(atOffsets: selectedQueueOffsets)
-                            selection = []
-                            removePresses += 1
-                        } label: {
-                            Label("Remove \(selectedQueueOffsets.count)", systemImage: "minus.circle")
-                        }
-                    }
-                }
-                #endif
-            }
-            .overlay {
-                if surface.queue.isEmpty {
-                    ContentUnavailableView("Queue is empty", systemImage: "music.note.list")
-                }
+            } else {
+                sheet
             }
         }
-        // The press haptics live on the stack, not the buttons: Clear can
-        // dismiss the sheet and Remove takes its own toolbar item away with
-        // the selection, and a modifier leaving with its button may never
-        // observe the press it was meant to feel.
+        // Both actions can remove their own buttons before the feedback fires.
         .sensoryFeedback(.success, trigger: clearPresses)
         #if os(macOS)
         .sensoryFeedback(.success, trigger: removePresses)
         #endif
+        .remotePlayPause()
+    }
+
+    private var sheet: some View {
+        NavigationStack {
+            queue
+                .navigationTitle("Queue")
+                #if os(iOS)
+                .navigationBarTitleDisplayMode(.inline)
+                #endif
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Done") { dismiss() }
+                    }
+                    ToolbarItem(placement: .destructiveAction) { clearButton }
+                    #if os(macOS)
+                    ToolbarItemGroup { removeButton }
+                    #endif
+                }
+        }
         #if os(tvOS)
         .frame(minWidth:1280, idealWidth: 1920, minHeight: 720, idealHeight: 1080)
         #else
         .frame(minWidth: 360, minHeight: 420)
         #endif
-        .remotePlayPause()
+    }
+
+    private var clearButton: some View {
+        Button(role: .destructive) {
+            surface.clearUpcoming()
+            clearPresses += 1
+            if !inInspector && surface.queue.isEmpty { dismiss() }
+        } label: {
+            Label("Clear", systemImage: "trash")
+        }
+        .disabled(surface.queue.isEmpty)
+    }
+
+    #if os(macOS)
+    @ViewBuilder private var removeButton: some View {
+        let count = selectedQueueOffsets.count
+        if count > 0 {
+            Button(role: .destructive) {
+                surface.removeFromQueue(atOffsets: selectedQueueOffsets)
+                selection = []
+                removePresses += 1
+            } label: {
+                Label("Remove \(count)", systemImage: "minus.circle")
+            }
+        }
+    }
+    #endif
+
+    private var queue: some View {
+        ScrollViewReader { proxy in
+            // Playing another album can replace the current entry at the
+            // same index. Follow its identity and cancel a pending scroll
+            // when the listener switches panels.
+            let id = currentEntryID
+            queueList
+                .task(id: id) {
+                    guard let id else { return }
+                    // Let the List lay out its rows before scrolling.
+                    try? await Task.sleep(for: .milliseconds(50))
+                    guard !Task.isCancelled else { return }
+                    proxy.scrollTo(id, anchor: .center)
+                }
+        }
+        .overlay {
+            if surface.queue.isEmpty {
+                ContentUnavailableView("Queue is empty", systemImage: "music.note.list")
+            }
+        }
     }
 
     /// Only the last few played tracks are shown; rows map their slice
@@ -143,19 +183,15 @@ struct QueueView: View {
     /// The selection's full-queue indices, computed against the live queue so
     /// an id whose entry has since gone contributes nothing.
     private var selectedQueueOffsets: IndexSet {
-        IndexSet(surface.queue.indices.filter { selection.contains(surface.queue[$0].id) })
+        guard !selection.isEmpty else { return [] }
+        let entries = surface.queue
+        return IndexSet(entries.indices.filter { selection.contains(entries[$0].id) })
     }
     #endif
 
-    /// Scrolls the queue so the currently playing entry is centered.
-    private func scrollToCurrentItem(using proxy: ScrollViewProxy) {
-        guard let index = surface.currentIndex, surface.queue.indices.contains(index) else { return }
-        let currentID = surface.queue[index].id
-        Task { @MainActor in
-            // Let the List lay out its rows before scrolling.
-            try? await Task.sleep(for: .milliseconds(50))
-            proxy.scrollTo(currentID, anchor: .center)
-        }
+    private var currentEntryID: UUID? {
+        guard let index = surface.currentIndex, surface.queue.indices.contains(index) else { return nil }
+        return surface.queue[index].id
     }
 }
 

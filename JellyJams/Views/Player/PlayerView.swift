@@ -24,22 +24,34 @@ struct PlayerView: View {
 
     @State private var isScrubbing = false
     @State private var scrubTime: Double = 0
-    @State private var showingQueue = false
-    @State private var isPresentingLyrics = false
     #if os(tvOS)
+    @State private var requestedPanel: PlaybackPanel?
     /// Whether the scrubber row holds the remote's focus, so it can show a
     /// highlight and so leaving the row mid-scrub commits the pending seek.
     @FocusState private var isScrubberFocused: Bool
     /// How far each left/right press moves the playhead while the scrubber
     /// holds focus.
     private static let remoteSeekStep: Double = 10
+    #else
+    /// The library opens this inspector panel once Now Playing has closed.
+    @Binding var requestedPanel: PlaybackPanel?
     #endif
 
     var body: some View {
         playerContent
-            .playbackProblemAlert(isActive: !showingQueue && !isPresentingLyrics)
-            .sheet(isPresented: $showingQueue) { QueueView().playbackProblemAlert() }
-            .sheet(isPresented: $isPresentingLyrics) { LyricsView().playbackProblemAlert() }
+            .playbackProblemAlert(isActive: requestedPanel == nil)
+            #if os(tvOS)
+            .sheet(item: $requestedPanel) { panel in
+                panel.content(inInspector: false).playbackProblemAlert()
+            }
+            #endif
+    }
+
+    private func show(_ panel: PlaybackPanel) {
+        requestedPanel = panel
+        #if !os(tvOS)
+        dismiss()
+        #endif
     }
 
     private var playerContent: some View {
@@ -398,16 +410,14 @@ struct PlayerView: View {
             // The current track's lyrics. Always in the row, so the controls
             // don't shift as tracks change, and disabled when there are none
             // to show: nothing playing, or a track the server has no lyrics
-            // for. Plain like the queue's button, which also raises a sheet —
-            // the tint in this row marks the modes that are on.
-            Button { isPresentingLyrics = true } label: {
-                Image(systemName: "quote.bubble")
-            }
-            .buttonStyle(.plain)
-            .disabled(!(surface.currentItem?.supportsLyrics ?? false))
-            .sensoryFeedback(trigger: isPresentingLyrics) { _, isPresenting in
-                isPresenting ? .selection : nil
-            }
+            // for. The tint in this row marks the modes that are on.
+            Button("Lyrics", systemImage: "quote.bubble") { show(.lyrics) }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.plain)
+                .disabled(!(surface.currentItem?.supportsLyrics ?? false))
+                .sensoryFeedback(trigger: requestedPanel) { _, panel in
+                    panel == .lyrics ? .selection : nil
+                }
 
             Button { surface.toggleShuffle() } label: {
                 Image(systemName: "shuffle")
@@ -444,10 +454,9 @@ struct PlayerView: View {
                 .sensoryFeedback(.selection, trigger: surface.infiniteQueueEnabled)
             }
 
-            Button { showingQueue = true } label: {
-                Image(systemName: "list.bullet")
-            }
-            .buttonStyle(.plain)
+            Button("Queue", systemImage: "list.bullet") { show(.queue) }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.plain)
         }
         .font(.title3)
         .remoteFocusSection()
