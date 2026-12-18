@@ -60,9 +60,9 @@ final class SiriCandidateTests: XCTestCase {
     }
 }
 
-/// The hand-off contract between the tvOS Siri extension and the app: the
-/// pass-through identifier marking, and the request snapshot the app takes
-/// from the delivered activity — intent first, userInfo as the fallback.
+/// The hand-off contract between the tvOS intent handler and the app's
+/// scene: the request snapshot the scene takes from the delivered activity —
+/// intent first, userInfo as the fallback.
 final class SiriMediaRequestTests: XCTestCase {
     private func makeSearch(
         name: String?,
@@ -106,27 +106,6 @@ final class SiriMediaRequestTests: XCTestCase {
         )
     }
 
-    func testPassThroughIdentifiersAreMarked() {
-        let identifier = SiriMediaRequest.passThroughIdentifier()
-
-        XCTAssertTrue(identifier.hasPrefix(SiriMediaRequest.identifierPrefix))
-        XCTAssertNotEqual(identifier, SiriMediaRequest.passThroughIdentifier())
-    }
-
-    func testAPassThroughRequestResolvesFreshRatherThanByItsIdentifier() {
-        let intent = makeIntent(
-            search: makeSearch(name: "Whiplash", artist: "Architects", mediaType: .song),
-            itemIdentifier: SiriMediaRequest.passThroughIdentifier()
-        )
-
-        let request = SiriMediaRequest(intent: intent, userInfo: nil)
-
-        XCTAssertEqual(request.name, "Whiplash")
-        XCTAssertEqual(request.artist, "Architects")
-        XCTAssertEqual(request.mediaType, .song)
-        XCTAssertNil(request.concreteIdentifier, "The stand-in id must send the app back to the search, not the server")
-    }
-
     func testAConcreteIdentifierPlaysDirectly() {
         let intent = makeIntent(search: nil, itemIdentifier: "server-item-1")
 
@@ -137,8 +116,11 @@ final class SiriMediaRequestTests: XCTestCase {
     }
 
     func testTheUserInfoFallbackCarriesTheSearchWhenNoIntentArrives() {
-        let search = makeSearch(name: "Whiplash", artist: "Architects", mediaType: .song)
-        let activity = makeActivity(userInfo: SiriMediaRequest.userInfo(for: search))
+        let intent = makeIntent(
+            search: makeSearch(name: "Whiplash", artist: "Architects", mediaType: .song),
+            itemIdentifier: nil
+        )
+        let activity = makeActivity(userInfo: SiriMediaRequest.userInfo(for: intent))
 
         let request = SiriMediaRequest(activity: activity)
 
@@ -148,12 +130,22 @@ final class SiriMediaRequestTests: XCTestCase {
         XCTAssertNil(request.concreteIdentifier)
     }
 
+    func testTheUserInfoFallbackCarriesTheResolvedIdentifier() {
+        let intent = makeIntent(search: nil, itemIdentifier: "server-item-1")
+        let activity = makeActivity(userInfo: SiriMediaRequest.userInfo(for: intent))
+
+        let request = SiriMediaRequest(activity: activity)
+
+        XCTAssertEqual(request.concreteIdentifier, "server-item-1")
+    }
+
     func testTheIntentWinsOverTheUserInfoCopy() {
         let intent = makeIntent(search: makeSearch(name: "From the intent"), itemIdentifier: nil)
+        let fallback = makeIntent(search: makeSearch(name: "From the fallback"), itemIdentifier: nil)
 
         let request = SiriMediaRequest(
             intent: intent,
-            userInfo: SiriMediaRequest.userInfo(for: makeSearch(name: "From the fallback"))
+            userInfo: SiriMediaRequest.userInfo(for: fallback)
         )
 
         XCTAssertEqual(request.name, "From the intent")
@@ -176,7 +168,8 @@ final class SiriMediaRequestTests: XCTestCase {
         XCTAssertEqual(request.artist, "Queen")
         XCTAssertEqual(request.mediaType, .album)
 
-        let fromUserInfo = SiriMediaRequest(activity: makeActivity(userInfo: SiriMediaRequest.userInfo(for: search)))
+        let intent = makeIntent(search: search, itemIdentifier: nil)
+        let fromUserInfo = SiriMediaRequest(activity: makeActivity(userInfo: SiriMediaRequest.userInfo(for: intent)))
         XCTAssertEqual(fromUserInfo.name, "Greatest Hits")
         XCTAssertEqual(fromUserInfo.artist, "Queen")
     }

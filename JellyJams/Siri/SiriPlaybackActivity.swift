@@ -4,12 +4,11 @@ import SwiftUI
 
 /// Receives classic-Siri playback requests on tvOS.
 ///
-/// The JellyJamsSiri extension resolves a pass-through item and answers
-/// `.continueInApp`, so the request arrives here as a user activity — on a
-/// cold launch as much as while the app is already on screen. The snapshot
-/// is taken synchronously (the intent objects are not `Sendable`), then the
-/// shared pipeline answers it in the app's own process, where the session
-/// and player live.
+/// The in-app intent handler answers `.continueInApp`, so the request
+/// arrives here as a user activity — on a cold launch as much as while the
+/// app is already on screen. The snapshot is taken synchronously (the intent
+/// objects are not `Sendable`), then the shared pipeline answers it in the
+/// scene's own process, where the session and player live.
 ///
 /// Failures surface as an alert hosted on the root view, the same place the
 /// app's other outlived-their-screen errors come home: on TV the app is

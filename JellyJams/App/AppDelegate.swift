@@ -1,10 +1,11 @@
-#if os(iOS)
+#if os(iOS) || os(tvOS)
 import Intents
 import UIKit
 
 /// UIKit application-lifecycle plumbing for SwiftUI: answers in-app classic
-/// Siri intent routing (``MediaIntentHandler``) and receives system wakeups
-/// for background download event delivery (``DownloadSession``).
+/// Siri intent routing (``MediaIntentHandler``) on both iOS and tvOS, and on
+/// iOS receives system wakeups for background download event delivery
+/// (``DownloadSession``).
 final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, handlerFor intent: INIntent) -> Any? {
         switch intent {
@@ -15,6 +16,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         }
     }
 
+    #if os(iOS)
     /// The system waking the app to deliver background download events. The
     /// handler is held until ``DownloadSession``'s delegate reports event
     /// delivery is finished — calling it early lets the system suspend the
@@ -30,5 +32,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         }
         DownloadSession.storeBackgroundEventsCompletionHandler(completionHandler)
     }
+    #endif
 }
 #endif

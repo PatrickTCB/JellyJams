@@ -29,7 +29,6 @@ settings:
     INFOPLIST_KEY_LSApplicationCategoryType: "public.app-category.music"
     SWIFT_EMIT_LOC_STRINGS: YES
     DEAD_CODE_STRIPPING: YES
-    # Shared by all targets so the app and its Siri extension can never drift.
     # Sparkle decides whether an update is newer by CURRENT_PROJECT_VERSION
     # (the build number), so bump it along with MARKETING_VERSION.
     MARKETING_VERSION: "2.2.6"
@@ -54,8 +53,6 @@ targets:
       - package: JellyfinAPI
       - package: Sparkle
         destinationFilters: [macOS]
-      - target: JellyJamsSiri
-        destinationFilters: [tvOS]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: net.aseriesoftubes.JellyJams
@@ -85,33 +82,6 @@ targets:
         # keeps its own signed-in Jellyfin account with no code changes.
         "CODE_SIGN_ENTITLEMENTS[sdk=appletv*]": JellyJams/JellyJams.tvOS.entitlements
         "LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]": "$(inherited) @executable_path/../Frameworks"
-
-  JellyJamsSiri:
-    type: app-extension
-    supportedDestinations: [tvOS]
-    sources:
-      - path: JellyJamsSiri
-      # The hand-off contract between the extension and the app, compiled
-      # into both. The app target picks it up through its synced folder.
-      - path: JellyJams/Siri/SiriMediaRequest.swift
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: net.aseriesoftubes.JellyJams.Siri
-        PRODUCT_NAME: JellyJamsSiri
-        # MARKETING_VERSION / CURRENT_PROJECT_VERSION are inherited from the
-        # project-level settings. The App Store requires an extension's version
-        # to match its app's, so do not override them here.
-        GENERATE_INFOPLIST_FILE: NO
-        INFOPLIST_FILE: JellyJamsSiri/Info.plist
-        # The extension's entitlements are deliberately empty. The portal
-        # rejects com.apple.developer.siri for this App ID ("not found and
-        # could not be included in profile"), and tvOS grants Siri access
-        # without it — do not re-add the key. The app target keeps its own
-        # Siri entitlement; its App ID supports it.
-        CODE_SIGN_ENTITLEMENTS: JellyJamsSiri/JellyJamsSiri.entitlements
-        CODE_SIGN_STYLE: Automatic
-        TARGETED_DEVICE_FAMILY: "3"
-        SKIP_INSTALL: YES
 
   JellyJamsTests:
     type: bundle.unit-test

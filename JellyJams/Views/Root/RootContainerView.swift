@@ -204,7 +204,7 @@ struct RootContainerView: View {
         #endif
         #endif
         #if os(tvOS)
-        // Classic Siri's playback hand-offs from the JellyJamsSiri extension
+        // Classic Siri's playback hand-offs from the in-app intent handler
         // land here, whichever screen is showing — including the login
         // screen, where a signed-out request reports itself.
         .siriPlaybackRequests()

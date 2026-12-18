@@ -28,14 +28,13 @@ enum SiriRequestOutcome: Sendable, Equatable {
 /// Intelligence: the "play music" app picker and free-form "Play Whiplash by
 /// Architects in Jelly Jams" routing both come from `INPlayMediaIntent`.
 ///
-/// On iOS the app handles these in-app (see ``AppDelegate``); the
+/// Both iOS and tvOS handle these in-app (see ``AppDelegate``); the
 /// Apple-Intelligence-only machinery lives in the App Intents audio schema
-/// (``PlayAudioIntent``). On tvOS neither exists — in-app intent handling is
-/// iOS-only and the audio schema is unavailable there — so a lightweight
-/// Intents extension (the JellyJamsSiri target) resolves a pass-through item
-/// and hands the request to the app as a user activity, which arrives at
-/// ``play(_:)`` below. All paths reuse the exact same search and playback
-/// pipeline (``SiriAudioSearch``, ``SiriPlayback``), so they stay in sync.
+/// (``PlayAudioIntent``), which tvOS does not offer. On tvOS the handle phase
+/// answers `.continueInApp` — the tvOS-recommended foreground launch — and
+/// the request arrives at ``play(_:)`` below as a user activity. All paths
+/// reuse the exact same search and playback pipeline (``SiriAudioSearch``,
+/// ``SiriPlayback``), so they stay in sync.
 ///
 /// The Intent types are not `Sendable`, so the actor-isolated resolution
 /// works on `Sendable` snapshots only and the intent-facing objects are
@@ -46,12 +45,13 @@ final class MediaIntentHandler: NSObject, INPlayMediaIntentHandling {
 
     /// Answers a whole spoken request in one call: resolve it against the
     /// library, then play the best match. This is the tvOS entry point —
-    /// the extension foregrounds the app with the request and the app does
-    /// the work in its own process, where the session and player live.
+    /// the handle phase foregrounds the app with the request as a user
+    /// activity and the scene does the work here, where the session and
+    /// player live.
     ///
-    /// A request carrying a real library identifier (a donated interaction,
-    /// say) plays it directly; the extension's pass-through identifiers and
-    /// search-bearing requests resolve fresh.
+    /// A request carrying a real library identifier (a resolved item, or a
+    /// donated interaction) plays it directly; search-bearing requests
+    /// resolve fresh.
     @MainActor
     static func play(_ request: SiriMediaRequest) async -> SiriRequestOutcome {
         if AppServices.shared.session.isBrowseOnly { return .failure(message(for: .playbackDisabled)) }
@@ -231,12 +231,22 @@ final class MediaIntentHandler: NSObject, INPlayMediaIntentHandling {
         intent: INPlayMediaIntent,
         completion: @escaping (INPlayMediaIntentResponse) -> Void
     ) {
-        let identifier = intent.mediaItems?.first?.identifier
         let done = OneShot(call: completion)
+        #if os(tvOS)
+        // tvOS prefers a foreground launch: hand the resolved request to the
+        // app's own scene as a user activity (see ``SiriPlaybackActivity``),
+        // where playback runs alongside the session and player and a failure
+        // can alert on the screen the person is looking at.
+        let activity = NSUserActivity(activityType: SiriMediaRequest.activityType)
+        activity.userInfo = SiriMediaRequest.userInfo(for: intent)
+        done.call(INPlayMediaIntentResponse(code: .continueInApp, userActivity: activity))
+        #else
+        let identifier = intent.mediaItems?.first?.identifier
         Task {
             let code = await Self.performHandle(identifier: identifier)
             done.call(INPlayMediaIntentResponse(code: code, userActivity: nil))
         }
+        #endif
     }
 
     @MainActor

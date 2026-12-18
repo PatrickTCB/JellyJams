@@ -37,9 +37,9 @@ struct CheckForUpdatesView: View {
 
 @main
 struct JellyJamsApp: App {
-    #if os(iOS)
-    // Routes classic-Siri (SiriKit Media) intents and background download events
-    // to their in-app handlers.
+    #if os(iOS) || os(tvOS)
+    // Routes classic-Siri (SiriKit Media) intents to their in-app handler;
+    // on iOS also routes background download events.
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     #elseif os(macOS)
     @NSApplicationDelegateAdaptor(MacAppDelegate.self) private var appDelegate

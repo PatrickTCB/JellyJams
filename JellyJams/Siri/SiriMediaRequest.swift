@@ -2,33 +2,26 @@
 import Foundation
 import Intents
 
-/// The contract between the tvOS Siri extension and the app for a spoken
-/// playback request.
+/// The contract between the tvOS intent handler and the app's scene for a
+/// spoken playback request.
 ///
-/// On tvOS, SiriKit intent handling lives in an Intents app extension — a
-/// separate process with no access to the app's session or player — and the
-/// audio schema does not exist there at all. So the extension resolves a
-/// *pass-through* item (the request itself, under ``identifierPrefix``) and
-/// answers `.continueInApp`: the app foregrounds, receives the request as a
-/// user activity, and runs the real search and playback in its own process.
-/// This type is the shared vocabulary of that hand-off, compiled into both
-/// targets.
+/// On tvOS the handle phase answers `.continueInApp` — the tvOS-recommended
+/// foreground launch — so the request travels from ``MediaIntentHandler`` to
+/// the scene as a user activity, and the scene runs the playback in its own
+/// process where the session and player live (see ``SiriPlaybackActivity``).
 ///
 /// The request travels two ways: the system attaches the resolved
-/// `INPlayMediaIntent` to the activity's `interaction`, and the extension
-/// also copies the search fields into `userInfo` as a fallback. The snapshot
-/// init reads both, preferring the intent.
+/// `INPlayMediaIntent` to the activity's `interaction`, and the handler also
+/// copies the resolved identifier and search fields into `userInfo` as a
+/// fallback. The snapshot init reads both, preferring the intent.
 struct SiriMediaRequest: Sendable {
     /// The activity type SiriKit uses for a `.continueInApp` hand-off: the
     /// intent's own name.
     static let activityType = "INPlayMediaIntent"
 
-    /// Marks an identifier as the extension's pass-through stand-in rather
-    /// than a real library id, so the app knows to resolve the request fresh
-    /// instead of looking the identifier up on the server.
-    static let identifierPrefix = "jellyjams.request/"
-
-    /// userInfo keys carrying the search fields alongside the intent.
+    /// userInfo keys carrying the resolved identifier and search fields
+    /// alongside the intent.
+    private static let identifierKey = "identifier"
     private static let nameKey = "name"
     private static let artistKey = "artist"
     private static let mediaTypeKey = "mediaType"
@@ -36,8 +29,8 @@ struct SiriMediaRequest: Sendable {
     let mediaType: INMediaItemType?
     let name: String?
     let artist: String?
-    /// A real library identifier when the request carries one — a donated
-    /// interaction, say. Nil for search-bearing and pass-through requests,
+    /// A real library identifier when the request carries one — a resolved
+    /// item or a donated interaction, say. Nil for search-bearing requests,
     /// which resolve through the shared pipeline instead.
     let concreteIdentifier: String?
 
@@ -60,25 +53,15 @@ struct SiriMediaRequest: Sendable {
         } else {
             mediaType = nil
         }
-        if let identifier = intent?.mediaItems?.first?.identifier,
-           !identifier.hasPrefix(Self.identifierPrefix) {
-            concreteIdentifier = identifier
-        } else {
-            concreteIdentifier = nil
-        }
+        concreteIdentifier = intent?.mediaItems?.first?.identifier ?? userInfo?[Self.identifierKey] as? String
     }
 
-    /// The identifier the extension resolves its pass-through item with.
-    /// Opaque by design: the app re-resolves the request, so nothing rides
-    /// in it beyond the prefix that marks it.
-    static func passThroughIdentifier() -> String {
-        identifierPrefix + UUID().uuidString
-    }
-
-    /// The search fields as activity userInfo — the fallback copy of what
-    /// the intent itself carries.
-    static func userInfo(for search: INMediaSearch?) -> [String: Any] {
+    /// The resolved identifier and search fields as activity userInfo — the
+    /// fallback copy of what the intent itself carries.
+    static func userInfo(for intent: INPlayMediaIntent) -> [String: Any] {
         var info: [String: Any] = [:]
+        if let identifier = intent.mediaItems?.first?.identifier { info[identifierKey] = identifier }
+        let search = intent.mediaSearch
         if let name = Self.searchName(from: search) { info[nameKey] = name }
         if let artist = search?.artistName { info[artistKey] = artist }
         if let mediaType = search?.mediaType { info[mediaTypeKey] = mediaType.rawValue }
