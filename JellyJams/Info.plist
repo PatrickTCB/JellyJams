@@ -65,6 +65,7 @@
 	<key>NSUserActivityTypes</key>
 	<array>
 		<string>net.aseriesoftubes.JellyJams.playback</string>
+		<string>com.apple.corespotlightitem</string>
 	</array>
 	<key>NSSiriUsageDescription</key>
 	<string>Jelly Jams uses Siri to let you play music with your voice.</string>
