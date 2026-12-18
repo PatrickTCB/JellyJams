@@ -58,6 +58,12 @@ Full CarPlay support with Home (your pinned items), Favourites, Downloads (compl
 Download songs, albums, artists, playlists, or genres with cached artwork for fully offline browsing and playback — the app switches to Downloads automatically when your server isn't
 reachable. On iOS, downloads run on a background session so they continue while the app is suspended, with live throughput/progress, disk-usage totals, and a "Complete Albums Only" filter. (Downloads are intentionally omitted on tvOS, where the OS can purge local storage without warning.)
 
+### Spotlight (iOS, iPadOS & macOS)
+
+Search Spotlight for your downloaded music, favourite albums, artists and playlists, and items pinned to Home. Open a song to play it, or a collection to browse it. Downloaded collections open in Downloads, so they work offline.
+
+Jelly Jams uses the music and artwork already on your device and asks Jellyfin for the names and details of your favourite collections. Favouriting a collection doesn't download its tracks. Signing out clears your Jelly Jams results from Spotlight.
+
 ### Optional [Jelly Jams Backend](https://github.com/PatrickTCB/JellyJamsBackend) integration
 
 Connect to the optional companion service via Quick Connect (without ever sharing your Jellyfin access token) to unlock:
