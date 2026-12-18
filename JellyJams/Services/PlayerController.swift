@@ -1505,6 +1505,8 @@ final class PlayerController {
     }
 
     /// Declares what kind of audio this app plays, without claiming the session.
+    /// `.longFormAudio` lets Jelly Jams share the output route used by Music
+    /// and Podcasts.
     ///
     /// The category only takes effect on activation, so setting it up front is
     /// free. Activation is the part that silences whatever else is playing,
@@ -1523,7 +1525,11 @@ final class PlayerController {
         #if os(iOS) || os(tvOS)
         audioSessionQueue.async {
             do {
-                try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
+                try AVAudioSession.sharedInstance().setCategory(
+                    .playback,
+                    mode: .default,
+                    policy: .longFormAudio
+                )
             } catch {
                 playbackLogger.error("Could not set audio session category: \(error.localizedDescription, privacy: .public)")
             }
