@@ -1,15 +1,21 @@
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 /// The signed-in app shell.
 ///
-/// - iPhone (compact width) uses a tab bar (``tabLayout``).
-/// - iPad (regular width), macOS and tvOS use a sidebar-adaptable `TabView`
-///   (``sidebarLayout``): a sidebar in landscape, on macOS and on tvOS, a top
-///   tab bar in portrait on iPad.
+/// - Compact widths use a Library tab to group the library sections (``tabLayout``).
+/// - Regular widths, macOS and tvOS give each section its own tab in a
+///   sidebar-adaptable `TabView` (``sidebarLayout``).
 ///
-/// The persistent ``NowPlayingBar`` is hosted as an iOS 26 tab bar accessory
-/// on iOS and docked below the tab view on macOS and tvOS.
+/// The tab view hosts the mini player on iOS and iPadOS. On macOS
+/// and tvOS it sits below the tab view.
 struct MainShellView: View {
+    #if os(macOS)
+    static let minimumWidth: CGFloat = 400
+    #endif
+
     @State private var selection: LibrarySection = .home
     /// Raised by the Home toolbar's sparkles button; the sheet itself is
     /// hosted above the tabs in ``body``, like the player and settings ones.
@@ -21,6 +27,9 @@ struct MainShellView: View {
     @Environment(LinkRouter.self) private var linkRouter
     #if !os(tvOS)
     @Environment(DownloadStore.self) private var downloads
+    @State private var showingInspector = false
+    @State private var requestedPanel: PlaybackPanel?
+    @SceneStorage("playbackInspectorPanel") private var inspectorPanel: PlaybackPanel = .queue
     #endif
     @Environment(PreferencesStore.self) private var preferences
     #if os(iOS)
@@ -37,16 +46,7 @@ struct MainShellView: View {
     }
 
     var body: some View {
-        settingsHost
-            .safeAreaInset(edge: .top, spacing: 0) { serverStatus }
-            #if os(tvOS)
-            // The player owns the whole screen on TV, like the Music app's
-            // Now Playing screen — a sheet would leave it a card over the
-            // shell. The remote's Menu button dismisses the cover.
-            .fullScreenCover(isPresented: Bindable(playerPresentation).isShowingPlayer) { PlayerView() }
-            #else
-            .sheet(isPresented: Bindable(playerPresentation).isShowingPlayer) { PlayerView() }
-            #endif
+        playbackHost
             // Hosted here rather than by the toolbar button that raises it,
             // for the settings sheet's own reason: a sheet owned by a
             // toolbar item dies with the tab bar teardown on iOS.
@@ -64,10 +64,9 @@ struct MainShellView: View {
             .onChange(of: preferences.isBackendConfigured) { _, active in
                 if !active, selection == .mixtapes { selection = .albums }
             }
-            // A link navigation lands on the tab hosting the item's section:
-            // the section's own tab in the sidebar, the Library hub on iPhone
-            // (whose stack then pushes the section beneath the item). The
-            // stack itself takes the item from the router once it is showing.
+            // A link lands on the section's own tab at regular width or the
+            // Library hub at compact width. The stack takes the item from the
+            // router once it is showing and pushes the section first in the hub.
             .onChange(of: linkRouter.pendingNavigation, initial: true) { _, pending in
                 guard let pending else { return }
                 #if os(iOS)
@@ -100,6 +99,50 @@ struct MainShellView: View {
             }
             #endif
     }
+
+    /// Keep one inspector above all the tabs and their navigation stacks.
+    /// SwiftUI restores the column; the scene remembers which panel it held.
+    private var playbackHost: some View {
+        let shell = settingsHost.safeAreaInset(edge: .top, spacing: 0) { serverStatus }
+        #if os(tvOS)
+        // The remote's Menu button dismisses the full-screen player.
+        return shell
+            .fullScreenCover(isPresented: Bindable(playerPresentation).isShowingPlayer) { PlayerView() }
+            .playbackProblemAlert(isActive: !playerPresentation.isShowingPlayer)
+        #else
+        let inspector: Binding<Bool> = session.isBrowseOnly ? .constant(false) : $showingInspector
+        #if os(iOS)
+        let inspectorSheet = horizontalSizeClass == .compact && inspector.wrappedValue
+        #else
+        let inspectorSheet = false
+        #endif
+        return shell
+            .inspector(isPresented: inspector) {
+                PlaybackInspector(selection: $inspectorPanel)
+                    .inspectorColumnWidth(min: 280, ideal: 340, max: 480)
+                    #if os(iOS)
+                    .playbackProblemAlert(isActive: inspectorSheet && !playerPresentation.isShowingPlayer)
+                    #endif
+            }
+            .environment(\.playbackInspectorPresented, inspector)
+            .sheet(isPresented: Bindable(playerPresentation).isShowingPlayer, onDismiss: showRequestedPanel) {
+                PlayerView(requestedPanel: $requestedPanel)
+            }
+            .playbackProblemAlert(isActive: !playerPresentation.isShowingPlayer && !inspectorSheet)
+        #endif
+    }
+
+    #if !os(tvOS)
+    /// In compact windows the inspector is itself a sheet, so wait until
+    /// Now Playing has finished dismissing before presenting it.
+    private func showRequestedPanel() {
+        guard let panel = requestedPanel else { return }
+        requestedPanel = nil
+        guard !session.isBrowseOnly else { return }
+        inspectorPanel = panel
+        showingInspector = true
+    }
+    #endif
 
     @ViewBuilder private var serverStatus: some View {
         if let interruption = session.serverInterruption {
@@ -146,20 +189,36 @@ struct MainShellView: View {
 
     @ViewBuilder private var layout: some View {
         #if os(iOS)
-        if horizontalSizeClass == .compact {
-            tabLayout
-        } else {
-            sidebarLayout.nowPlayingTabAccessory()
+        Group {
+            if horizontalSizeClass == .compact {
+                tabLayout
+            } else if UIDevice.current.userInterfaceIdiom == .phone {
+                // The unfolded Duo has regular width in both orientations.
+                // Keep titles in landscape for the vertical bar's More list.
+                GeometryReader { geometry in
+                    // Showing the keyboard must not change the tab labels.
+                    let insets = geometry.safeAreaInsets
+                    let height = geometry.size.height + insets.top + insets.bottom
+                    let width = geometry.size.width + insets.leading + insets.trailing
+                    sidebarLayout(iconsOnly: height > width)
+                }
+            } else {
+                sidebarLayout()
+            }
         }
+        .nowPlayingDock()
         #else
         VStack(spacing: 0) {
-            sidebarLayout
+            sidebarLayout()
             if !session.isBrowseOnly { NowPlayingBar() }
         }
+        #if os(macOS)
+        .frame(minWidth: Self.minimumWidth)
+        #endif
         #endif
     }
 
-    // MARK: - iPhone tabs
+    // MARK: - Compact tabs
 
     #if os(iOS)
     /// The tab bar hosts the mini player as a bottom accessory, floating it
@@ -207,31 +266,30 @@ struct MainShellView: View {
                 }
                 .id(session.canDownload)
             } label: {
-                downloadsLabel
+                tabLabel(.downloads)
             }
             .badge(downloads.remainingDownloadCount)
         }
-        .nowPlayingTabAccessory()
     }
     #endif
 
-    // MARK: - Sidebar-adaptable tabs (iPad regular width + macOS + tvOS)
+    // MARK: - Sidebar-adaptable tabs (regular width + macOS + tvOS)
 
-    private var sidebarLayout: some View {
-        TabView(selection: $selection) {
-            Tab(LibrarySection.home.title, systemImage: LibrarySection.home.systemImage, value: LibrarySection.home) {
-                sectionTab(.home)
+    private func sidebarLayout(iconsOnly: Bool = false) -> some View {
+        func tab(_ section: LibrarySection) -> some TabContent<LibrarySection> {
+            Tab(value: section) {
+                sectionTab(section)
+            } label: {
+                tabLabel(section, iconsOnly: iconsOnly)
             }
+        }
+
+        return TabView(selection: $selection) {
+            tab(.home)
             TabSection("Library") {
-                ForEach(librarySections) { section in
-                    Tab(section.title, systemImage: section.systemImage, value: section) {
-                        sectionTab(section)
-                    }
-                }
+                ForEach(librarySections) { section in tab(section) }
             }
-            Tab(LibrarySection.favorites.title, systemImage: LibrarySection.favorites.systemImage, value: LibrarySection.favorites) {
-                sectionTab(.favorites)
-            }
+            tab(.favorites)
             #if !os(tvOS)
             // No Downloads section on tvOS: the system can delete anything the
             // user downloads without warning and without recourse, so the
@@ -242,20 +300,31 @@ struct MainShellView: View {
                 }
                 .id(session.canDownload)
             } label: {
-                downloadsLabel
+                tabLabel(.downloads, iconsOnly: iconsOnly)
             }
             .badge(downloads.remainingDownloadCount)
             #endif
-            Tab(LibrarySection.search.title, systemImage: LibrarySection.search.systemImage, value: LibrarySection.search) {
-                sectionTab(.search)
-            }
+            tab(.search)
         }
         .tabViewStyle(.sidebarAdaptable)
     }
 
+    /// SwiftUI keeps the last visible title when a tab switches to `.iconOnly`
+    /// on rotation. Clear it explicitly and keep the full accessibility label.
+    private func tabLabel(_ section: LibrarySection, iconsOnly: Bool = false) -> some View {
+        Label(iconsOnly ? "" : section.title, systemImage: tabSymbol(for: section))
+            .accessibilityLabel(section.title)
+    }
+
+    private func tabSymbol(for section: LibrarySection) -> String {
+        #if !os(tvOS)
+        if section == .downloads, !downloads.batches.isEmpty { return "arrow.down.circle.dotted" }
+        #endif
+        return section.systemImage
+    }
+
     /// One sidebar tab: the section's root wrapped in its own navigation stack.
-    /// On iOS the mini player rides the tab bar accessory applied to the whole
-    /// layout; on macOS and tvOS the shell docks the bar below the tab view.
+    /// The shell hosts the mini player once for all tabs.
     ///
     /// On tvOS the system bar is hidden once, statically — toggling it from
     /// scroll geometry deadlocks the focus-driven scroll engine — and the
@@ -309,20 +378,6 @@ struct MainShellView: View {
     #if !os(tvOS)
     private var shouldOpenDownloads: Bool {
         !session.serverReachable && session.serverInterruption != .restarting && session.canDownload
-    }
-
-    /// The Downloads tab icon: a dotted down-arrow while batches run, the
-    /// usual down-arrow otherwise.
-    private var downloadsLabel: some View {
-        Label {
-            Text(LibrarySection.downloads.title)
-        } icon: {
-            if downloads.batches.isEmpty == false {
-                Image(systemName: "arrow.down.circle.dotted")
-            } else {
-                Image(systemName: LibrarySection.downloads.systemImage)
-            }
-        }
     }
     #endif
 }

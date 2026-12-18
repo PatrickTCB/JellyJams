@@ -15,7 +15,7 @@ struct NowPlayingBar: View {
         /// background on macOS). The macOS and tvOS shells stack it below the
         /// tab view.
         case docked
-        /// Hosted by the iOS 26 tab bar accessory, which supplies the glass
+        /// The tab bar accessory or iPad safe area bar supplies the glass
         /// background behind it.
         case accessory
         /// Hosted by the iOS 26 tab bar accessory while the tab bar is
@@ -29,6 +29,9 @@ struct NowPlayingBar: View {
     @Environment(PlaybackRouter.self) private var playbackRouter
     @Environment(PlayerPresentation.self) private var playerPresentation
     @Environment(DownloadStore.self) private var downloads
+    #if !os(tvOS)
+    @Environment(\.playbackInspectorPresented) private var inspectorPresented
+    #endif
 
     /// The playback being shown: this device's own, or the remote session
     /// being monitored — the dock follows whichever is active.
@@ -86,12 +89,24 @@ struct NowPlayingBar: View {
                     #if os(macOS)
                     if !surface.isRemote {
                         VolumeSlider()
-                            .frame(width: 140)
+                            .frame(minWidth: 80, idealWidth: 140, maxWidth: 140)
                             .padding(.trailing, 8)
                     }
                     #endif
 
                     transportButtons
+
+                    if !isInline, let inspectorPresented {
+                        Toggle(isOn: inspectorPresented) {
+                            Label("Queue and Lyrics", systemImage: "sidebar.trailing")
+                                .labelStyle(.iconOnly)
+                                .font(.title3)
+                                .frame(width: 36, height: 36)
+                        }
+                        .toggleStyle(.button)
+                        .buttonStyle(.borderless)
+                        .help(inspectorPresented.wrappedValue ? "Hide Queue and Lyrics" : "Show Queue and Lyrics")
+                    }
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, isInline ? 8 : 12)

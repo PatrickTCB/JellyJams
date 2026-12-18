@@ -6,16 +6,13 @@ import UIKit
 /// A song's lyrics, read along with it: one line per row, with the line being
 /// sung highlighted and kept in view.
 ///
-/// Raised in the queue's sheet shape — its own navigation bar and a "Done" to
-/// dismiss it — from two places. The lyrics button in the now playing screen
-/// opens it without a ``track``: it then follows the player rather than the
-/// track it was opened on, so a track change while it is open brings up the
-/// new track's lyrics. A song's context menu opens it on that song, which it
-/// keeps whatever plays next; its lines are read along only while that song
-/// is the one playing.
+/// Now Playing and the inspector follow the player as tracks change. A song's
+/// context menu opens a sheet pinned to that song; its lines are read along
+/// only while that song is the one playing.
 struct LyricsView: View {
     /// The song to show, or nil to follow the player.
     var track: BaseItemDto?
+    var inInspector = false
 
     @Environment(SessionStore.self) private var session
     @Environment(PlaybackRouter.self) private var playbackRouter
@@ -39,13 +36,19 @@ struct LyricsView: View {
         return id == surface.currentItem?.id
     }
 
-    var body: some View {
+    private var lyrics: some View {
+        LyricLines(timeline: timeline, isCurrent: isCurrent, clock: surface.clock)
+            // Start each new track at the top.
+            .id(item?.id)
+            // An empty scroll view otherwise sizes itself to its padding,
+            // leaving the status message only a few characters wide.
+            .frame(maxWidth: .infinity)
+            .overlay { overlay }
+    }
+
+    private var sheet: some View {
         NavigationStack {
-            LyricLines(timeline: timeline, isCurrent: isCurrent, clock: surface.clock)
-                // A new track's lines start from the top, not from wherever
-                // the last track's were scrolled to.
-                .id(item?.id)
-                .overlay { overlay }
+            lyrics
                 .navigationTitle("Lyrics")
                 // On iOS and macOS, the song on screen needn't be the one
                 // playing, so the sheet names it — falling back the way the
@@ -71,7 +74,6 @@ struct LyricsView: View {
                 .padding()
                 #endif
         }
-        
         #if os(tvOS)
         .frame(minWidth:1280, idealWidth: 1920, minHeight: 720, idealHeight: 1080)
         // The sheet's own backdrop is translucent on tvOS, letting the player
@@ -86,6 +88,23 @@ struct LyricsView: View {
         #else
         .frame(minWidth: 360, minHeight: 420)
         #endif
+    }
+
+    var body: some View {
+        Group {
+            if inInspector {
+                VStack(spacing: 0) {
+                    Text(item?.displayName ?? "Not Playing")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .padding(.horizontal)
+                    lyrics
+                }
+            } else {
+                sheet
+            }
+        }
         .task(id: item?.id) {
             // Kept while the new track's load runs, the last track's lines
             // would be read against the new track's clock.
@@ -140,9 +159,9 @@ struct LyricsView: View {
 }
 
 /// The lines themselves, with the one being sung highlighted and scrolled to
-/// the middle of the sheet.
+/// the middle of the view.
 ///
-/// The only part of the sheet that observes the ``PlaybackClock``, which
+/// The only part of the view that observes the ``PlaybackClock``, which
 /// ticks every half second: the current line is worked out here, once per
 /// tick, and handed to each row as a plain flag. The clock arrives from the
 /// playback surface — the local player's, or the monitored session's.
@@ -174,7 +193,7 @@ private struct LyricLines: View {
             switch phase {
             case .tracking, .interacting, .decelerating: isBrowsing = true
             case .idle: isBrowsing = false
-            // `.animating` is the sheet's own scroll to the current line.
+            // `.animating` is the automatic scroll to the current line.
             default: break
             }
         }

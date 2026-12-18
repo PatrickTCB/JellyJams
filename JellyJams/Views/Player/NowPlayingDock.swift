@@ -1,33 +1,42 @@
 import SwiftUI
 
 #if os(iOS)
+import UIKit
+
 extension View {
-    /// Attaches the mini player to the tab bar as a bottom accessory, floating
-    /// it above the tab bar and letting it collapse alongside the bar as the
-    /// user scrolls.
-    func nowPlayingTabAccessory() -> some View {
-        modifier(NowPlayingTabAccessoryModifier())
+    /// Installs one mini player shared by all the tabs.
+    func nowPlayingDock() -> some View {
+        modifier(NowPlayingDock())
     }
 }
 
-/// Installs the mini player as a permanent tab bar accessory. It used to be
-/// gated on something playing; with handover, the bar is the standing entry
-/// to the player — and through it to other devices' sessions — whatever the
-/// local player's state.
-///
-/// The accessory is still applied to the whole tab view rather than hosted
-/// inside a tab: an `if` around the modifier re-creates the tab view when it
-/// flips, which throws away every tab's `@State` — including its navigation
-/// stack. A condition-free application sidesteps that entirely.
-private struct NowPlayingTabAccessoryModifier: ViewModifier {
+/// The mini player is available even when idle so the listener can reach
+/// handover. Changing playback or account permissions must keep each tab's
+/// navigation stack intact.
+private struct NowPlayingDock: ViewModifier {
     @Environment(SessionStore.self) private var session
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     func body(content: Content) -> some View {
-        content
-            .tabViewBottomAccessory(isEnabled: !session.isBrowseOnly) {
-                NowPlayingTabAccessory()
+        // An unfolded iPhone Duo has regular width and still puts its tabs
+        // at the bottom in portrait. Let the tab bar position its accessory.
+        if UIDevice.current.userInterfaceIdiom == .phone || horizontalSizeClass == .compact {
+            content
+                .tabViewBottomAccessory(isEnabled: !session.isBrowseOnly) {
+                    NowPlayingTabAccessory()
+                }
+                .tabBarMinimizeBehavior(.onScrollDown)
+        } else {
+            // The tab bar accessory extends underneath an iPad inspector.
+            // A safe area bar keeps the controls within the browsing column.
+            content.safeAreaBar(edge: .bottom, spacing: 0) {
+                if !session.isBrowseOnly {
+                    NowPlayingBar(presentation: .accessory)
+                        .glassEffect()
+                        .padding(.horizontal)
+                }
             }
-            .tabBarMinimizeBehavior(.onScrollDown)
+        }
     }
 }
 

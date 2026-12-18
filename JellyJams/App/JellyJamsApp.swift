@@ -95,13 +95,13 @@ struct JellyJamsApp: App {
                     services.handover.isForeground = phase == .active
                     if phase == .active, previous != .active { services.updates.retryIfNeeded() }
                 }
-                #if os(macOS)
-                .frame(minWidth: 400, minHeight: 300)
-                #endif
         }
         #if !os(tvOS)
         .commands {
             PlaybackCommands(player: services.player)
+            if !services.session.isBrowseOnly {
+                InspectorCommands()
+            }
             #if os(macOS)
             CommandGroup(after: .appInfo) {
                 CheckForUpdatesView(updater: updaterController.updater)

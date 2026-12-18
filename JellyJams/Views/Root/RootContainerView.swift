@@ -27,6 +27,11 @@ struct RootContainerView: View {
                 ServerLoginView()
             }
         }
+        #if os(macOS)
+        // Once signed in, the library sets its minimum width inside the
+        // inspector so SwiftUI can add the column's width to the window.
+        .frame(minWidth: session.isSignedIn ? nil : MainShellView.minimumWidth, minHeight: 300)
+        #endif
         // `jellyjams://` links arrive here on every platform — URL schemes,
         // unlike Handoff activities, are delivered by SwiftUI on macOS too.
         // The router checks the session itself, so a link landing on the
@@ -64,7 +69,6 @@ struct RootContainerView: View {
         } message: {
             Text(linkRouter.errorMessage ?? "")
         }
-        .playbackProblemAlert(isActive: !playerPresentation.isShowingPlayer)
         // A handover failure — a takeover the source refused or never
         // answered — is raised from the player's Move button, hosted here
         // for the same reason as the rest: the alert outlives the affordance.
