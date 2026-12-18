@@ -254,6 +254,67 @@ final class FavouriteStoreTests: XCTestCase {
         XCTAssertFalse(store.isBusy(second))
     }
 
+    // MARK: - Explicit writes
+
+    /// Siri's "Love this song" needs the write confirmed before it speaks:
+    /// the explicit setter awaits the server, unlike the optimistic tap.
+    func testSetFavouriteAwaitsTheServerAndConfirmsTheState() async throws {
+        let recorder = stubWrites()
+        let store = FavouriteStore()
+        store.configure(client: TestFixtures.stubbedClient())
+        let track = TestFixtures.item(id: "a")
+
+        try await store.setFavourite(track, to: true)
+
+        XCTAssertTrue(store.isFavourite(track))
+        XCTAssertFalse(store.isBusy(track), "The write has landed by the time it returns")
+        XCTAssertEqual(recorder.all.map(\.method), ["POST"])
+    }
+
+    func testSetFavouriteToTheStateItAlreadyHoldsSendsNothing() async throws {
+        let recorder = stubWrites()
+        let store = FavouriteStore()
+        store.configure(client: TestFixtures.stubbedClient())
+        let track = favouritedItem(id: "a")
+
+        try await store.setFavourite(track, to: true)
+
+        XCTAssertTrue(store.isFavourite(track))
+        XCTAssertTrue(recorder.all.isEmpty)
+    }
+
+    func testSetFavouriteCanRemoveALove() async throws {
+        let recorder = stubWrites()
+        let store = FavouriteStore()
+        store.configure(client: TestFixtures.stubbedClient())
+        let track = favouritedItem(id: "a")
+
+        try await store.setFavourite(track, to: false)
+
+        XCTAssertFalse(store.isFavourite(track))
+        XCTAssertEqual(recorder.all.map(\.method), ["DELETE"])
+    }
+
+    /// A refused write throws for the caller to report in its own voice, and
+    /// leaves neither a pending flag nor a phantom favourite behind.
+    func testAFailedSetFavouriteThrowsAndRestoresTheState() async throws {
+        stubWrites(statusCode: 500)
+        let store = FavouriteStore()
+        store.configure(client: TestFixtures.stubbedClient())
+        let track = TestFixtures.item(id: "a")
+
+        do {
+            try await store.setFavourite(track, to: true)
+            XCTFail("Expected the refused write to throw")
+        } catch {
+            XCTAssertFalse(error.isCancellation)
+        }
+
+        XCTAssertFalse(store.isFavourite(track), "An unsent change must not be left on screen")
+        XCTAssertFalse(store.isBusy(track))
+        XCTAssertNil(store.errorMessage, "The caller reports the failure, not the store's alert")
+    }
+
     // MARK: - Helpers
 
     private func favouritedItem(id: String) -> BaseItemDto {

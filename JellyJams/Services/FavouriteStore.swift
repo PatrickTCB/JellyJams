@@ -104,24 +104,59 @@ final class FavouriteStore {
         guard inFlight[key] == nil else { return }
 
         let newValue = !isFavourite(item)
-        refreshingIDs.remove(key)
-        inFlight[key] = newValue
+        beginWrite(key: key, newValue: newValue)
 
         Task {
             do {
-                try await client.setFavourite(itemId: id, isFavorite: newValue)
-                guard self.client === client else { return }
-                overrides[key] = newValue
-                if newValue, let type = item.itemType, [.musicAlbum, .musicArtist, .playlist].contains(type) {
-                    collectionRevision += 1
-                }
+                try await sendWrite(id: id, itemType: item.itemType, key: key, newValue: newValue, client: client)
             } catch {
                 guard self.client === client else { return }
                 if !error.isCancellation {
                     errorMessage = error.userFacingMessage
                 }
             }
-            inFlight[key] = nil
+        }
+    }
+
+    /// Sets `item`'s favourite state to an explicit value and awaits the
+    /// server's answer — what a Siri "Love this song" needs to confirm the
+    /// write before it speaks. A no-op when the item already holds the value
+    /// or a write for it is in flight, the same rule a second tap follows.
+    /// A failure throws rather than surfacing ``errorMessage``: the caller
+    /// reports it in its own voice.
+    func setFavourite(_ item: BaseItemDto, to newValue: Bool) async throws {
+        guard let id = item.id else { throw JellyfinError.missingItemIdentifier }
+        guard let client else { throw JellyfinError.notAuthenticated }
+        let key = id.jellyfinID
+        guard inFlight[key] == nil, isFavourite(item) != newValue else { return }
+        beginWrite(key: key, newValue: newValue)
+        try await sendWrite(id: id, itemType: item.itemType, key: key, newValue: newValue, client: client)
+    }
+
+    /// Marks a write pending, so the affordance disables itself and a second
+    /// tap can't race the first.
+    private func beginWrite(key: String, newValue: Bool) {
+        refreshingIDs.remove(key)
+        inFlight[key] = newValue
+    }
+
+    /// The write both entry points share: tell the server, record the
+    /// confirmed override, and clear the pending flag either way. A changed
+    /// account strands the answer — ``configure(client:)`` already reset the
+    /// state it would have written.
+    private func sendWrite(
+        id: String,
+        itemType: ItemType?,
+        key: String,
+        newValue: Bool,
+        client: JellyfinService
+    ) async throws {
+        defer { inFlight[key] = nil }
+        try await client.setFavourite(itemId: id, isFavorite: newValue)
+        guard self.client === client else { return }
+        overrides[key] = newValue
+        if newValue, let itemType, [.musicAlbum, .musicArtist, .playlist].contains(itemType) {
+            collectionRevision += 1
         }
     }
 
