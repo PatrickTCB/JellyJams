@@ -1,4 +1,3 @@
-import AVFoundation
 import Network
 import XCTest
 @testable import JellyJams
@@ -219,15 +218,26 @@ final class PlayerControllerHandoverTests: XCTestCase {
         ))
         XCTAssertTrue(adopted)
 
-        // Let the remote item become ready and play a little; the precise
-        // snapshot reads the AVPlayer itself, not the clock.
-        try await Task.sleep(for: .seconds(3))
-        // Evidence of live playback, so a failed load cannot pass via the
-        // precise snapshot's clock fallback.
+        // Wait for the audio itself to advance past the handover position;
+        // the precise snapshot reads the AVPlayer itself, not the clock.
+        // Startup latency — the queue lookup and the buffering over the
+        // server's deliberate response delay — is not the property under
+        // test (see the FLAC test for the full story). A failed load cannot
+        // pass: the clock fallback never advances on its own.
+        let resumed = await awaitEventually(timeout: 10) {
+            (player.handoverSnapshot(precise: true)?.currentTime ?? 0) > 20.1
+        }
+        XCTAssertTrue(resumed, "The audio itself must resume at the handover position, not from the top")
         XCTAssertEqual(player.clock.duration, 60, accuracy: 1, "The item must actually load and play")
+        let resumedAt = try XCTUnwrap(player.handoverSnapshot(precise: true)).currentTime
+        XCTAssertEqual(resumedAt, 20, accuracy: 1.5, "The audio itself must resume at the handover position, not beyond it")
+        // Once playing, the audio must keep real time from where it resumed.
+        let mark = Date()
+        try await Task.sleep(for: .seconds(2))
         let precise = try XCTUnwrap(player.handoverSnapshot(precise: true)).currentTime
-        XCTAssertGreaterThan(precise, 20.5, "The audio itself must resume at the handover position, not from the top")
-        XCTAssertEqual(precise, 23, accuracy: 2, "The audio itself must resume at the handover position, not from the top")
+        XCTAssertEqual(precise, resumedAt + Date().timeIntervalSince(mark), accuracy: 0.5,
+                       "The audio must continue at real-time rate from the handover position")
+        XCTAssertEqual(player.clock.currentTime, precise, accuracy: 1, "The scrubber must agree with the audio")
     }
 
     /// A shutdown during a listen can move an already streaming song onto a
@@ -363,16 +373,27 @@ final class PlayerControllerHandoverTests: XCTestCase {
 
         // Jump 1: source → destination.
         let before1 = try XCTUnwrap(source.handoverSnapshot(precise: true)).currentTime
-        let mark1 = Date()
         destinationHandover.movePlaybackHere()
         let landed1 = await awaitEventually(timeout: 10) {
             destination.isPlaying && destinationHandover.monitor == nil
         }
         XCTAssertTrue(landed1, "The takeover must land and play")
+        // Wait for the destination's audio to advance past the handover
+        // point. How long the jump takes — the HTTP round trip, the queue
+        // resolution, the buffering — is not position drift; budgeting it
+        // into a wall-clock tolerance flaked whenever startup ran long.
+        let resumed1 = await awaitEventually(timeout: 10) {
+            (destination.handoverSnapshot(precise: true)?.currentTime ?? 0) > before1 + 0.1
+        }
+        XCTAssertTrue(resumed1, "Jump 1: the audio must continue from the handover point, not from the top")
+        let resumedAt1 = try XCTUnwrap(destination.handoverSnapshot(precise: true)).currentTime
+        XCTAssertEqual(resumedAt1, before1, accuracy: 1.5,
+                       "Jump 1: the audio must resume at the handover point, not beyond it")
+        let mark1 = Date()
         try await Task.sleep(for: .seconds(2))
         let precise1 = try XCTUnwrap(destination.handoverSnapshot(precise: true)).currentTime
-        XCTAssertEqual(precise1, before1 + Date().timeIntervalSince(mark1), accuracy: 2,
-                       "Jump 1: the audio must continue from the handover point")
+        XCTAssertEqual(precise1, resumedAt1 + Date().timeIntervalSince(mark1), accuracy: 0.5,
+                       "Jump 1: the audio must keep real time from the handover point")
         XCTAssertEqual(destination.clock.currentTime, precise1, accuracy: 1,
                        "Jump 1: the scrubber must agree with the audio")
         XCTAssertFalse(source.isPlaying, "The source must pause on handover")
@@ -393,16 +414,23 @@ final class PlayerControllerHandoverTests: XCTestCase {
         let monitoringBack = await awaitEventually(timeout: 12) { sourceHandover.monitor?.currentItem != nil }
         XCTAssertTrue(monitoringBack)
         let before2 = try XCTUnwrap(destination.handoverSnapshot(precise: true)).currentTime
-        let mark2 = Date()
         sourceHandover.movePlaybackHere()
         let landed2 = await awaitEventually(timeout: 10) {
             source.isPlaying && sourceHandover.monitor == nil
         }
         XCTAssertTrue(landed2, "The jump back must land and play")
+        let resumed2 = await awaitEventually(timeout: 10) {
+            (source.handoverSnapshot(precise: true)?.currentTime ?? 0) > before2 + 0.1
+        }
+        XCTAssertTrue(resumed2, "Jump 2: the audio must continue from the handover point, not from the top")
+        let resumedAt2 = try XCTUnwrap(source.handoverSnapshot(precise: true)).currentTime
+        XCTAssertEqual(resumedAt2, before2, accuracy: 1.5,
+                       "Jump 2: the audio must resume at the handover point, not beyond it")
+        let mark2 = Date()
         try await Task.sleep(for: .seconds(2))
         let precise2 = try XCTUnwrap(source.handoverSnapshot(precise: true)).currentTime
-        XCTAssertEqual(precise2, before2 + Date().timeIntervalSince(mark2), accuracy: 2,
-                       "Jump 2: the audio must continue from the handover point")
+        XCTAssertEqual(precise2, resumedAt2 + Date().timeIntervalSince(mark2), accuracy: 0.5,
+                       "Jump 2: the audio must keep real time from the handover point")
         XCTAssertEqual(source.clock.currentTime, precise2, accuracy: 1,
                        "Jump 2: the scrubber must agree with the audio")
         XCTAssertFalse(destination.isPlaying, "The destination must pause on handing back")
@@ -414,92 +442,6 @@ final class PlayerControllerHandoverTests: XCTestCase {
         sourceHandover.endMonitoring()
         destinationHandover.endMonitoring()
         try await Task.sleep(for: .milliseconds(200))
-    }
-
-    /// [DEBUG-r7k2] Throwaway probe: what a Range-ignoring server does to the
-    /// takeover — timeline vs clock vs the byte ranges actually requested.
-    func testDebugRangeIgnoringProbe() async throws {
-        let wav = Self.silentWAV(seconds: 60)
-        final class Log: @unchecked Sendable {
-            let lock = NSLock()
-            var lines: [String] = []
-            func add(_ line: String) { lock.lock(); lines.append(line); lock.unlock() }
-        }
-        let log = Log()
-        let (listener, port) = try await startAudioServer(file: wav, ignoresRange: true) { text in
-            let first = text.components(separatedBy: "\r\n").first ?? ""
-            let range = text.components(separatedBy: "\r\n").first { $0.lowercased().hasPrefix("range:") } ?? "no-range"
-            log.add("\(first) | \(range)")
-        }
-        defer { listener.cancel() }
-        let client = JellyfinService(
-            baseURL: URL(string: "http://127.0.0.1:\(port)")!,
-            deviceInfo: TestFixtures.deviceInfo,
-            credentials: ServerCredentials(userId: "user-id", token: "token")
-        )
-        let player = PlayerController()
-        player.configure(client: client)
-        defer { player.clearQueue() }
-        _ = await player.takeOver(TestFixtures.handoverSnapshot(
-            queueIDs: ["a"], currentIndex: 0, currentTime: 20, isPlaying: true, duration: 60
-        ))
-        try await Task.sleep(for: .seconds(3))
-        let precise = player.handoverSnapshot(precise: true)?.currentTime ?? -1
-        print("[DEBUG-r7k2] precise=\(precise) clock=\(player.clock.currentTime) duration=\(player.clock.duration)")
-        for line in log.lines { print("[DEBUG-r7k2] \(line)") }
-    }
-
-    /// [DEBUG-m3x9] Throwaway probe: compressed audio (M4A/AAC) instead of
-    /// WAV, and a destination already playing when the takeover lands.
-    func testDebugCompressedAudioAndBusyDestinationProbe() async throws {
-        // A real minute of AAC silence, written by AVAudioFile.
-        let m4aURL = FileManager.default.temporaryDirectory.appending(path: "probe-\(UUID().uuidString).m4a")
-        defer { try? FileManager.default.removeItem(at: m4aURL) }
-        let settings: [String: Any] = [
-            AVFormatIDKey: kAudioFormatMPEG4AAC,
-            AVSampleRateKey: 44100,
-            AVNumberOfChannelsKey: 1,
-            AVEncoderBitRateKey: 64000,
-        ]
-        var writer: AVAudioFile? = try AVAudioFile(forWriting: m4aURL, settings: settings)
-        let buffer = AVAudioPCMBuffer(pcmFormat: writer!.processingFormat, frameCapacity: 44100)!
-        buffer.frameLength = 44100
-        for _ in 0 ..< 60 { try writer!.write(from: buffer) }
-        // The moov atom is written on close — release the writer so the file
-        // is complete before its bytes are read.
-        writer = nil
-        let m4a = try Data(contentsOf: m4aURL)
-
-        let (listener, port) = try await startAudioServer(file: m4a, contentType: "audio/mp4") { text in
-            let first = text.components(separatedBy: "\r\n").first ?? ""
-            let range = text.components(separatedBy: "\r\n").first { $0.lowercased().hasPrefix("range:") } ?? "no-range"
-            print("[DEBUG-m3x9] server saw: \(first) | \(range)")
-        }
-        defer { listener.cancel() }
-        let client = JellyfinService(
-            baseURL: URL(string: "http://127.0.0.1:\(port)")!,
-            deviceInfo: TestFixtures.deviceInfo,
-            credentials: ServerCredentials(userId: "user-id", token: "token")
-        )
-        let player = PlayerController()
-        player.configure(client: client)
-        defer { player.clearQueue() }
-
-        // The destination is already playing the same track when the
-        // takeover lands — a Handoff-style arrival over a live listen.
-        player.play([TestFixtures.item(id: "a")])
-        for i in 1 ... 3 {
-            try await Task.sleep(for: .seconds(1))
-            print("[DEBUG-m3x9] pre-takeover t=\(i): precise=\(player.handoverSnapshot(precise: true)?.currentTime ?? -1) clock=\(player.clock.currentTime) duration=\(player.clock.duration) isPlaying=\(player.isPlaying) error=\(player.errorMessage ?? "nil")")
-        }
-
-        _ = await player.takeOver(TestFixtures.handoverSnapshot(
-            queueIDs: ["a"], currentIndex: 0, currentTime: 20, isPlaying: true, duration: 60
-        ))
-        for i in 1 ... 3 {
-            try await Task.sleep(for: .seconds(1))
-            print("[DEBUG-m3x9] post-takeover t=\(i): precise=\(player.handoverSnapshot(precise: true)?.currentTime ?? -1) clock=\(player.clock.currentTime) duration=\(player.clock.duration) isPlaying=\(player.isPlaying) error=\(player.errorMessage ?? "nil")")
-        }
     }
 
     /// The takeover against a real FLAC stream — the format the handover
@@ -520,25 +462,40 @@ final class PlayerControllerHandoverTests: XCTestCase {
         player.configure(client: client)
         defer { player.clearQueue() }
 
-        let mark = Date()
         let adopted = await player.takeOver(TestFixtures.handoverSnapshot(
             queueIDs: ["a"], currentIndex: 0, currentTime: 30, isPlaying: true, duration: 60
         ))
         XCTAssertTrue(adopted)
-        // Let the remote item become ready and play a little.
-        try await Task.sleep(for: .seconds(3))
+        // Wait for the audio itself to advance past the handover position.
+        // How long startup takes is not the property under test: the queue
+        // lookup, the format sniff and — with no seek table — the seek's
+        // byte-range estimation each ride the server's deliberate response
+        // delay, and AVPlayer's extra range round-trips vary run to run.
+        // Budgeting all of that into a wall-clock tolerance flaked whenever
+        // startup ran long, even though the audio resumed at exactly the
+        // handover point.
+        let resumed = await awaitEventually(timeout: 10) {
+            (player.handoverSnapshot(precise: true)?.currentTime ?? 0) > 30.1
+        }
+        XCTAssertTrue(resumed, "The audio must resume at the handover position, not from the top")
         XCTAssertEqual(player.clock.duration, 60, accuracy: 1, "The FLAC item must actually load and play")
+        let resumedAt = try XCTUnwrap(player.handoverSnapshot(precise: true)).currentTime
+        XCTAssertEqual(resumedAt, 30, accuracy: 1.5, "The audio must resume at the handover position, not beyond it")
+        // Once playing, the audio must keep real time from where it resumed —
+        // a seek that never reached the player drifts further behind every second.
+        let mark = Date()
+        try await Task.sleep(for: .seconds(2))
         let precise = try XCTUnwrap(player.handoverSnapshot(precise: true)).currentTime
-        XCTAssertGreaterThan(precise, 30.5, "The audio must resume at the handover position, not from the top")
-        XCTAssertEqual(precise, 30 + Date().timeIntervalSince(mark), accuracy: 2)
+        XCTAssertEqual(precise, resumedAt + Date().timeIntervalSince(mark), accuracy: 0.5,
+                       "The audio must continue at real-time rate from the handover position")
         XCTAssertEqual(player.clock.currentTime, precise, accuracy: 1, "The scrubber must agree with the audio")
     }
 
     /// One loopback HTTP server for the remote-stream takeover: `/Audio/…`
-    /// serves `file` with optional Range support (206), `/Items` answers the
+    /// serves `file` with Range support (206), `/Items` answers the
     /// items payload, `/Users/Me` answers the signed-in user id, and
     /// everything else (playback reporting) answers `{}`.
-    private func startAudioServer(file: Data, delay: TimeInterval = 0, ignoresRange: Bool = false, contentType: String = "audio/wav", onRequest: (@Sendable (String) -> Void)? = nil) async throws -> (NWListener, UInt16) {
+    private func startAudioServer(file: Data, delay: TimeInterval = 0, contentType: String = "audio/wav") async throws -> (NWListener, UInt16) {
         let listener = try NWListener(using: .tcp)
         let ready = XCTestExpectation(description: "audio server ready")
         listener.stateUpdateHandler = { state in
@@ -555,8 +512,7 @@ final class PlayerControllerHandoverTests: XCTestCase {
                         if let data { buffer.data.append(data) }
                         let text = String(decoding: buffer.data, as: UTF8.self)
                         if text.contains("\r\n\r\n") {
-                            onRequest?(text)
-                            let response = Self.httpResponse(for: text, file: file, ignoresRange: ignoresRange, contentType: contentType)
+                            let response = Self.httpResponse(for: text, file: file, contentType: contentType)
                             queue.asyncAfter(deadline: .now() + delay) {
                                 connection.send(content: response, completion: .contentProcessed { _ in
                                     connection.cancel()
@@ -577,7 +533,7 @@ final class PlayerControllerHandoverTests: XCTestCase {
         return (listener, listener.port!.rawValue)
     }
 
-    nonisolated private static func httpResponse(for request: String, file: Data, ignoresRange: Bool = false, contentType: String = "audio/wav") -> Data {
+    nonisolated private static func httpResponse(for request: String, file: Data, contentType: String = "audio/wav") -> Data {
         let lines = request.components(separatedBy: "\r\n")
         let path = (lines.first ?? "").split(separator: " ").dropFirst().first.map(String.init) ?? ""
         guard path.hasPrefix("/Audio") else {
@@ -597,7 +553,7 @@ final class PlayerControllerHandoverTests: XCTestCase {
         var end = file.count - 1
         var status = "200 OK"
         var contentRange = ""
-        if !ignoresRange, let rangeLine = lines.first(where: { $0.lowercased().hasPrefix("range:") }),
+        if let rangeLine = lines.first(where: { $0.lowercased().hasPrefix("range:") }),
            let spec = rangeLine.split(separator: ":", maxSplits: 1).last?.trimmingCharacters(in: .whitespaces),
            spec.hasPrefix("bytes=") {
             let parts = spec.dropFirst(6).split(separator: "-", maxSplits: 1)
