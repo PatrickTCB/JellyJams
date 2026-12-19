@@ -63,6 +63,8 @@ final class HandoverWireTests: XCTestCase {
             HandoverControl(action: .addToQueue, itemIds: ["x", "y"]),
             HandoverControl(action: .removeFromQueue, entryIds: [entryId]),
             HandoverControl(action: .playAt, entryId: entryId),
+            HandoverControl(action: .moveQueue, entryIds: [entryId], destinationEntryId: nil),
+            HandoverControl(action: .moveQueue, entryIds: [entryId], destinationEntryId: UUID()),
             HandoverControl(
                 action: .playItems,
                 itemIds: ["x", "y"],

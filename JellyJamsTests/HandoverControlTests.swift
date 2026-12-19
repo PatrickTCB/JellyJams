@@ -117,6 +117,45 @@ final class HandoverControlTests: XCTestCase {
         XCTAssertEqual(player.currentIndex, 1)
     }
 
+    /// A reorder names the moved entries and the anchor they land in front
+    /// of; a block moving to the end names no anchor. The playing track is
+    /// followed by identity, exactly as a local drag would leave it.
+    func testMoveQueueMovesTheNamedEntries() async throws {
+        let player = PlayerController()
+        player.configure(client: TestFixtures.offlineClient())
+        player.play([TestFixtures.item(id: "a"), TestFixtures.item(id: "b"), TestFixtures.item(id: "c")])
+        let handover = makeHandover(player: player, client: TestFixtures.offlineClient())
+        let entryIDs = player.queue.map(\.id)
+
+        // Drag the playing track to the end.
+        await handover.apply(HandoverControl(action: .moveQueue, entryIds: [entryIDs[0]], destinationEntryId: nil))
+        XCTAssertEqual(player.queue.compactMap(\.item.id), ["b", "c", "a"])
+        XCTAssertEqual(player.currentItem?.id, "a", "The playing track is followed, not the slot")
+        XCTAssertEqual(player.currentIndex, 2)
+
+        // Drag it back in front of the first entry, by anchor.
+        await handover.apply(HandoverControl(action: .moveQueue, entryIds: [entryIDs[0]], destinationEntryId: entryIDs[1]))
+        XCTAssertEqual(player.queue.compactMap(\.item.id), ["a", "b", "c"])
+        XCTAssertEqual(player.currentItem?.id, "a")
+        XCTAssertEqual(player.currentIndex, 0)
+    }
+
+    /// A move naming entries the source no longer has moves nothing; an
+    /// anchor that has since gone reads as a move to the end.
+    func testMoveQueueToleratesAQueueThatMovedOn() async throws {
+        let player = PlayerController()
+        player.configure(client: TestFixtures.offlineClient())
+        player.play([TestFixtures.item(id: "a"), TestFixtures.item(id: "b"), TestFixtures.item(id: "c")])
+        let handover = makeHandover(player: player, client: TestFixtures.offlineClient())
+        let entryIDs = player.queue.map(\.id)
+
+        await handover.apply(HandoverControl(action: .moveQueue, entryIds: [UUID()], destinationEntryId: nil))
+        XCTAssertEqual(player.queue.compactMap(\.item.id), ["a", "b", "c"])
+
+        await handover.apply(HandoverControl(action: .moveQueue, entryIds: [entryIDs[0]], destinationEntryId: UUID()))
+        XCTAssertEqual(player.queue.compactMap(\.item.id), ["b", "c", "a"])
+    }
+
     func testAppendResolvesItemIdsAgainstTheServer() async throws {
         URLProtocolStub.handler = { request in
             (try emptyResponse(for: request, statusCode: 200), itemsPayload([(id: "x", type: "Audio"), (id: "y", type: "Audio")]))
@@ -290,6 +329,36 @@ final class HandoverControlTests: XCTestCase {
         XCTAssertEqual(commands.first { $0.action == .playAt }?.entryId, entryIDs[2])
     }
 
+    /// A drag encodes as the moved entry ids plus the anchor they land in
+    /// front of — nil when the block moves to the end. The anchor is read
+    /// off the snapshot's queue, so the command names entries, not offsets.
+    func testMonitorMapsMoveToEntryIdsAndAnchor() async throws {
+        URLProtocolStub.handler = { request in
+            (try emptyResponse(for: request, statusCode: 200), itemsPayload([(id: "a", type: "Audio"), (id: "b", type: "Audio"), (id: "c", type: "Audio")]))
+        }
+        let (device, recorder) = try await startRecordingSource()
+        let monitor = makeMonitor(device: device, client: TestFixtures.stubbedClient())
+        monitor.start()
+        defer { monitor.stop() }
+        // Let the first poll populate the queue so entry ids are known.
+        let populated = await awaitEventually { monitor.queue.count == 3 }
+        XCTAssertTrue(populated)
+        let entryIDs = monitor.queue.map(\.id)
+
+        // Drag the first entry to the end: no anchor.
+        monitor.moveQueue(fromOffsets: IndexSet(integer: 0), toOffset: 3)
+        // Drag the last entry to the front: anchored on the first.
+        monitor.moveQueue(fromOffsets: IndexSet(integer: 2), toOffset: 0)
+        let settled = await awaitEventually { await recorder.commands.count >= 2 }
+        XCTAssertTrue(settled)
+        let commands = await recorder.commands
+        let toEnd = commands.first { $0.action == .moveQueue && $0.destinationEntryId == nil }
+        XCTAssertEqual(toEnd?.entryIds, [entryIDs[0]])
+        let toFront = commands.first { $0.action == .moveQueue && $0.destinationEntryId != nil }
+        XCTAssertEqual(toFront?.entryIds, [entryIDs[2]])
+        XCTAssertEqual(toFront?.destinationEntryId, entryIDs[0])
+    }
+
     func testMonitorSendsAppendItemIds() async throws {
         let (device, recorder) = try await startRecordingSource()
         let monitor = makeMonitor(device: device)
@@ -430,6 +499,50 @@ final class HandoverControlTests: XCTestCase {
             for: unauthenticatedRequest(path: "/control", port: port, method: "POST", body: pause)
         )
         XCTAssertEqual((controlResponse as? HTTPURLResponse)?.statusCode, 401)
+    }
+
+    /// The feature end to end: a drag on the monitoring device reorders the
+    /// source's own queue, and the playing track stays the playing track.
+    func testMonitorReorderLandsOnTheSource() async throws {
+        URLProtocolStub.handler = { request in
+            (try emptyResponse(for: request, statusCode: 200), itemsPayload([(id: "a", type: "Audio"), (id: "b", type: "Audio"), (id: "c", type: "Audio")]))
+        }
+        let preferences = makePreferences(registered: false)
+        preferences.allowsNetworkControl = true
+        let player = PlayerController()
+        player.configure(client: TestFixtures.offlineClient())
+        player.play([TestFixtures.item(id: "a"), TestFixtures.item(id: "b"), TestFixtures.item(id: "c")])
+        let handover = makeHandover(player: player, client: TestFixtures.offlineClient(), preferences: preferences)
+        let up = await awaitEventually { handover.server?.port != nil }
+        XCTAssertTrue(up, "The source must advertise with a local listen")
+        let port = try XCTUnwrap(handover.server?.port)
+        defer { handover.endMonitoring() }
+
+        let device = HandoverDevice(
+            id: "source-1",
+            name: "Test iPhone",
+            deviceClass: "iphone",
+            endpoint: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!),
+            lastActive: Date()
+        )
+        let monitor = RemotePlaybackMonitor(
+            device: device,
+            client: TestFixtures.stubbedClient(),
+            token: "token",
+            downloads: nil,
+            pollInterval: .seconds(30)
+        ) {}
+        monitor.start()
+        defer { monitor.stop() }
+        let populated = await awaitEventually { monitor.queue.count == 3 }
+        XCTAssertTrue(populated)
+
+        // Drag the first entry to the end of the queue.
+        monitor.moveQueue(fromOffsets: IndexSet(integer: 0), toOffset: 3)
+
+        let moved = await awaitEventually { player.queue.compactMap(\.item.id) == ["b", "c", "a"] }
+        XCTAssertTrue(moved, "The drag must reorder the source's own queue")
+        XCTAssertEqual(player.currentItem?.id, "a", "The playing track is followed, not the slot")
     }
 
     /// The handover is never opened: `/takeover` moves the listen to the
