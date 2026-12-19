@@ -5,9 +5,10 @@ import UIKit
 
 /// The signed-in app shell.
 ///
-/// - Compact widths use a Library tab to group the library sections (``tabLayout``).
-/// - Regular widths, macOS and tvOS give each section its own tab in a
-///   sidebar-adaptable `TabView` (``sidebarLayout``).
+/// - Phones at any width or orientation, and any compact-width scene, use a
+///   Library tab to group the library sections (``tabLayout``).
+/// - iPad at regular width, macOS and tvOS give each section its own tab in
+///   a sidebar-adaptable `TabView` (``sidebarLayout``).
 ///
 /// The tab view hosts the mini player on iOS and iPadOS. On macOS
 /// and tvOS it sits below the tab view.
@@ -35,6 +36,19 @@ struct MainShellView: View {
     @Environment(PreferencesStore.self) private var preferences
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    /// Whether the shell shows the tab bar with the collapsed Library hub
+    /// rather than the sidebar-adaptable tabs with each section exposed.
+    ///
+    /// Every phone uses the hub, at any width or orientation — compact
+    /// widths (all iPhones in portrait) and regular widths alike (iPhone
+    /// Plus/Max landscape, the unfolded Duo's inner screen). Only iPad at
+    /// regular width gets the sidebar's expanded sections. This matches
+    /// ``NowPlayingDock``, which already treats every phone as a
+    /// bottom-tab-bar device.
+    private var usesLibraryHub: Bool {
+        horizontalSizeClass == .compact || UIDevice.current.userInterfaceIdiom == .phone
+    }
     #endif
     #if !os(macOS)
     @Environment(SettingsPresentation.self) private var settingsPresentation
@@ -71,12 +85,13 @@ struct MainShellView: View {
             .onChange(of: preferences.isBackendConfigured) { _, active in
                 if !active, selection == .mixtapes { selection = .albums }
             }
-            // At compact width the Library hub hosts several sections.
-            // Downloads has its own tab at either width.
+            // When the Library hub hosts several sections, links to those
+            // sections land on the hub's tab. Downloads has its own tab
+            // at either width.
             .onChange(of: linkRouter.pendingNavigation, initial: true) { _, pending in
                 guard let pending else { return }
                 #if os(iOS)
-                let inHub = horizontalSizeClass == .compact && librarySections.contains(pending.section)
+                let inHub = usesLibraryHub && librarySections.contains(pending.section)
                 selection = inHub ? .albums : pending.section
                 #else
                 selection = pending.section
@@ -197,19 +212,10 @@ struct MainShellView: View {
     @ViewBuilder private var layout: some View {
         #if os(iOS)
         Group {
-            if horizontalSizeClass == .compact {
+            if usesLibraryHub {
                 tabLayout
-            } else if UIDevice.current.userInterfaceIdiom == .phone {
-                // The unfolded Duo has regular width in both orientations.
-                // Keep titles in landscape for the vertical bar's More list.
-                GeometryReader { geometry in
-                    // Showing the keyboard must not change the tab labels.
-                    let insets = geometry.safeAreaInsets
-                    let height = geometry.size.height + insets.top + insets.bottom
-                    let width = geometry.size.width + insets.leading + insets.trailing
-                    sidebarLayout(iconsOnly: height > width)
-                }
             } else {
+                // iPad at regular width: the sidebar's expanded sections.
                 sidebarLayout()
             }
         }
@@ -282,14 +288,14 @@ struct MainShellView: View {
     }
     #endif
 
-    // MARK: - Sidebar-adaptable tabs (regular width + macOS + tvOS)
+    // MARK: - Sidebar-adaptable tabs (iPad regular width + macOS + tvOS)
 
-    private func sidebarLayout(iconsOnly: Bool = false) -> some View {
+    private func sidebarLayout() -> some View {
         func tab(_ section: LibrarySection, role: TabRole? = nil) -> some TabContent<LibrarySection> {
             Tab(value: section, role: role) {
                 sectionTab(section)
             } label: {
-                tabLabel(section, iconsOnly: iconsOnly)
+                tabLabel(section)
             }
         }
 
@@ -309,7 +315,7 @@ struct MainShellView: View {
                 }
                 .id(session.canDownload)
             } label: {
-                tabLabel(.downloads, iconsOnly: iconsOnly)
+                tabLabel(.downloads)
             }
             .badge(downloads.remainingDownloadCount)
             #endif
@@ -318,10 +324,8 @@ struct MainShellView: View {
         .tabViewStyle(.sidebarAdaptable)
     }
 
-    /// SwiftUI keeps the last visible title when a tab switches to `.iconOnly`
-    /// on rotation. Clear it explicitly and keep the full accessibility label.
-    private func tabLabel(_ section: LibrarySection, iconsOnly: Bool = false) -> some View {
-        Label(iconsOnly ? "" : section.title, systemImage: tabSymbol(for: section))
+    private func tabLabel(_ section: LibrarySection) -> some View {
+        Label(section.title, systemImage: tabSymbol(for: section))
             .accessibilityLabel(section.title)
     }
 
