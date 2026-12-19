@@ -101,6 +101,57 @@ struct PlayArtistIntent: AppIntent, AudioPlaybackIntent {
     }
 }
 
+/// Plays the most recently released album by an artist, e.g. "Play the
+/// latest album by Architects in Jelly Jams". Fetches the artist's albums
+/// sorted by premiere date, newest first, and plays the top match.
+struct PlayLatestAlbumIntent: AppIntent, AudioPlaybackIntent {
+    static let title: LocalizedStringResource = "Play Latest Album"
+    static let description = IntentDescription(
+        LocalizedStringResource(
+            "Plays the most recently released album by an artist from your Jellyfin library.",
+            comment: "Description of the Play Latest Album intent shown in the Shortcuts gallery."
+        ),
+        categoryName: LocalizedStringResource(
+            "Audio",
+            comment: "Shortcuts gallery category name for Jelly Jams audio intents."
+        ),
+        searchKeywords: [
+            LocalizedStringResource("play latest album", comment: "Shortcuts search keyword for the Play Latest Album intent."),
+        ]
+    )
+
+    @Parameter(title: "Artist")
+    var artist: ArtistEntity
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        let services = AppServices.shared
+        guard let client = services.session.client else {
+            throw AppIntentError(wrapping: SiriIntentError.notSignedIn)
+        }
+
+        let result = try await client.getItems(
+            includeItemTypes: [.musicAlbum],
+            recursive: true,
+            sortBy: .premiereDate,
+            sortOrder: .descending,
+            albumArtistIds: [artist.id],
+            limit: 1
+        )
+
+        guard let latestAlbum = result.items?.first else {
+            throw AppIntentError(wrapping: SiriIntentError.noMatch(artist.name))
+        }
+
+        let album = AlbumEntity(
+            item: latestAlbum,
+            artworkURL: client.artworkURL(for: latestAlbum, size: 600)
+        )
+        try await playReplacingQueue(.album(album))
+        return .result()
+    }
+}
+
 /// Plays a playlist, e.g. "Play my playlist Top 40 in Jelly Jams".
 struct PlayPlaylistIntent: AppIntent, AudioPlaybackIntent {
     static let title: LocalizedStringResource = "Play Playlist"
@@ -134,7 +185,7 @@ struct PlayPlaylistIntent: AppIntent, AudioPlaybackIntent {
 /// play request replaces whatever is currently playing. (Artists shuffle
 /// their catalogue regardless — that lives in ``SiriPlayback``.)
 @MainActor
-private func playReplacingQueue(_ entity: AudioEntity) async throws {
+func playReplacingQueue(_ entity: AudioEntity) async throws {
     let services = AppServices.shared
     guard let client = services.session.client else {
         throw AppIntentError(wrapping: SiriIntentError.notSignedIn)

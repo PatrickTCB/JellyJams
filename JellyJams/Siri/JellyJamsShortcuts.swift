@@ -145,6 +145,33 @@ struct JellyJamsShortcuts: AppShortcutsProvider {
          )
 
         AppShortcut(
+            intent: PlayLatestAlbumIntent(),
+            phrases: [
+                 "Play the latest album by \(\.$artist) in \(AppShortcutPhraseToken.applicationName)",
+                 "Play the newest album by \(\.$artist) in \(AppShortcutPhraseToken.applicationName)",
+                 "Play the latest album by \(\.$artist) using \(AppShortcutPhraseToken.applicationName)",
+                 "Play the newest album by \(\.$artist) using \(AppShortcutPhraseToken.applicationName)",
+            ],
+            shortTitle: "Play Latest Album",
+            systemImageName: "music.note.square.stack.fill"
+        )
+
+        // The request slot is free text (the same echo vessel Text to
+        // Tunes uses), so "third album by Architects" binds whole — a
+        // phrase can only carry one parameter, which is why the artist
+        // rides inside the same slot. AlbumOrdinal splits the ordinal
+        // from the artist and clamps the pick to the catalogue end.
+        AppShortcut(
+            intent: PlayNthAlbumIntent(),
+            phrases: [
+                 "Play the \(\.$request) in \(AppShortcutPhraseToken.applicationName)",
+                 "Play the \(\.$request) using \(AppShortcutPhraseToken.applicationName)",
+            ],
+            shortTitle: "Play Nth Album",
+            systemImageName: "music.note.square.stack"
+        )
+
+        AppShortcut(
             intent: PlayPlaylistIntent(),
             phrases: [
                  "Play my playlist \(\.$playlist) in \(AppShortcutPhraseToken.applicationName)",
