@@ -5,9 +5,8 @@ import Foundation
 /// server out.
 ///
 /// Two surfaces want this pipeline — the Home screen's sparkles button
-/// (`TextToTunesSheet`) and Siri, both through the explicit intent
-/// (`PlayDescribedMusicIntent`) and as a fallback when a request cannot be
-/// answered by the library (`TextToTunesPlaylist`) — so the pipeline lives
+/// (`TextToTunesSheet`) and Siri's explicit intent
+/// (`PlayDescribedMusicIntent`) — so the pipeline lives
 /// here once: ask the backend with `GET /text-to-tunes`, resolve the ids it
 /// picks through `tracks(byIds:)` — which keeps the backend's order, the order
 /// the songs play in, and drops ids the server no longer knows rather than
