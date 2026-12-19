@@ -215,11 +215,12 @@ final class SiriLibraryActionsTests: XCTestCase {
         XCTAssertEqual(recorder.all.filter { $0.path == "/ban" }.map(\.method), ["DELETE"])
     }
 
-    /// A lyric-match sentinel names a search, not a track the server holds.
-    func testALyricMatchSentinelIsNotALibraryItem() async throws {
+    /// A default-playback sentinel names the user's setting, not a track
+    /// the server holds.
+    func testADefaultPlaybackSentinelIsNotALibraryItem() async throws {
         await expectError(.itemUnavailable) {
             _ = try await SiriLibraryActions.updateAffinity(
-                .like, of: .song(LyricMatchPlaylist.songEntity(query: "a remembered line")),
+                .like, of: .song(DefaultPlaybackPlaylist.songEntity(setting: nil)),
                 client: TestFixtures.stubbedClient(), favourites: FavouriteStore(), bans: BanStore()
             )
         }
