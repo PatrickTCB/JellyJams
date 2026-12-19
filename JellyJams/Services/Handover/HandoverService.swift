@@ -947,6 +947,21 @@ final class HandoverService {
             let wanted = Set(entryIds)
             let offsets = IndexSet(player.queue.indices.filter { wanted.contains(player.queue[$0].id) })
             player.removeFromQueue(atOffsets: offsets)
+        case .moveQueue:
+            guard let entryIds = command.entryIds else { return }
+            let movedIDs = Set(entryIds)
+            let offsets = IndexSet(player.queue.indices.filter { movedIDs.contains(player.queue[$0].id) })
+            guard !offsets.isEmpty else { return }
+            // The anchor names the entry the block lands in front of, in
+            // the queue as it is now; a block moving to the end names none,
+            // and an anchor that has since gone — or that names a moved
+            // entry — reads the same way. `moveQueue` takes its destination
+            // as a gap in the pre-move queue, which is exactly the anchor's
+            // own index.
+            let destination = command.destinationEntryId.flatMap { anchor in
+                movedIDs.contains(anchor) ? nil : player.queue.firstIndex { $0.id == anchor }
+            } ?? player.queue.count
+            player.moveQueue(fromOffsets: offsets, toOffset: destination)
         case .playAt:
             guard let entryId = command.entryId,
                   let index = player.queue.firstIndex(where: { $0.id == entryId }) else { return }

@@ -18,8 +18,8 @@ struct QueueView: View {
     @Environment(\.dismiss) private var dismiss
 
     /// The queue being shown: this device's own, or the monitored session's.
-    /// A remote queue is editable through `POST /control` — jump, remove and
-    /// clear all command the source; only drag-to-reorder stays local.
+    /// A remote queue is editable through `POST /control` — jump, remove,
+    /// reorder and clear all command the source.
     private var surface: any PlaybackSurface { playbackRouter.surface }
 
     /// A press event for the Clear button's haptic. The queue's emptiness is
@@ -173,20 +173,20 @@ struct QueueView: View {
                 surface.play(atQueueIndex: index)
             }
         }
-        // Remove commands the source too; only drag-to-reorder stays local
-        // (a nil onMove removes the affordance entirely).
+        // Remove and reorder both command the source too, through the
+        // surface; a nil onMove would remove the affordance entirely.
         .onDelete { offsets in
             surface.removeFromQueue(atOffsets: IndexSet(offsets.map { $0 + start }))
             #if os(macOS)
             selection = []
             #endif
         }
-        .onMove(perform: surface.isRemote ? nil : { offsets, destination in
+        .onMove { offsets, destination in
             surface.moveQueue(
                 fromOffsets: IndexSet(offsets.map { $0 + start }),
                 toOffset: destination + start
             )
-        })
+        }
     }
 
     #if os(macOS)

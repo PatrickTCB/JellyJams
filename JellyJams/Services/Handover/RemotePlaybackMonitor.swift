@@ -11,8 +11,8 @@ import OSLog
 /// local playback. The surface's actions are forwarded as `POST /control`
 /// commands for the source to apply to its own player; the one that does
 /// more than steer is ``takeOver()``, the "Move playback session here"
-/// button. Seeking and reorder stay local — the remote scrubber is greyed,
-/// and its one action is the takeover.
+/// button. Seeking stays local — the remote scrubber is greyed, and its one
+/// action is the takeover.
 @MainActor
 @Observable
 final class RemotePlaybackMonitor: PlaybackSurface {
@@ -298,9 +298,29 @@ final class RemotePlaybackMonitor: PlaybackSurface {
         send(HandoverControl(action: .removeFromQueue, entryIds: ids))
     }
 
-    /// Reorder is not remote-controlled in v1; the queue UI hides the drag
-    /// affordance while monitoring.
-    func moveQueue(fromOffsets offsets: IndexSet, toOffset destination: Int) {}
+    /// Reorder commands the source too, the same id-naming the other queue
+    /// edits use: the moved entries travel in queue order, with the entry
+    /// they land in front of as the anchor — nil when the block moves to
+    /// the end. The anchor is computed against the snapshot's queue, so a
+    /// source whose queue has moved on since still moves the intended
+    /// entries rather than whichever ones now sit at a remembered offset.
+    func moveQueue(fromOffsets offsets: IndexSet, toOffset destination: Int) {
+        let moved = offsets.filter { queue.indices.contains($0) }.sorted()
+        guard !moved.isEmpty else { return }
+        // `destination` names a gap in the queue as it was before the drag,
+        // so every moved entry ahead of it leaves the gap one slot earlier
+        // in the queue that remains once the block is lifted out. The entry
+        // sitting at that gap is what the source must insert before.
+        let movedSet = Set(moved)
+        let remaining = queue.enumerated().filter { !movedSet.contains($0.offset) }.map { $0.element }
+        let insertAt = min(max(destination - moved.filter { $0 < destination }.count, 0), remaining.count)
+        let anchor = remaining.indices.contains(insertAt) ? remaining[insertAt].id : nil
+        send(HandoverControl(
+            action: .moveQueue,
+            entryIds: moved.map { queue[$0].id },
+            destinationEntryId: anchor
+        ))
+    }
 
     /// Seeking stays local: a monitored scrubber is greyed out, its one
     /// action being "Move playback session here".

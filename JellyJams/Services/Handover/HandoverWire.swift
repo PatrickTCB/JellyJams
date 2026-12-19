@@ -75,6 +75,7 @@ struct HandoverControl: Codable, Sendable, Equatable {
         case togglePlayPause, play, pause, next, previous
         case toggleShuffle, cycleRepeat, toggleInfiniteQueue
         case addToQueue, playNext, removeFromQueue, playAt, clearUpcoming
+        case moveQueue
         case playItems
     }
 
@@ -82,9 +83,15 @@ struct HandoverControl: Codable, Sendable, Equatable {
     /// For `addToQueue` / `playNext` / `playItems`: server item ids, in order.
     var itemIds: [String]?
     /// For `removeFromQueue`: the source entry ids to remove.
+    /// For `moveQueue`: the source entry ids to move, in queue order.
     var entryIds: [UUID]?
     /// For `playAt`: the source entry id to jump to.
     var entryId: UUID?
+    /// For `moveQueue`: the source entry id the moved block lands in front
+    /// of — nil when the block moves to the end of the queue. Naming the
+    /// anchor rather than an offset keeps the move meaningful even when the
+    /// source's queue has changed since the snapshot the drag came from.
+    var destinationEntryId: UUID?
     /// For `playItems`: the position in `itemIds` the listen starts from.
     var startIndex: Int?
     /// For `playItems`: whether the new queue starts shuffled.
