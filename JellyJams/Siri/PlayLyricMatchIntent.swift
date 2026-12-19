@@ -38,7 +38,7 @@ struct PlayLyricMatchIntent: AppIntent, AudioPlaybackIntent {
     static let title: LocalizedStringResource = "Play Lyric Match"
     static let description = IntentDescription(
         LocalizedStringResource(
-            "Plays the song whose lyrics match a line you remember, with the Jelly Jams Backend. Siri asks for the line after you invoke it.",
+            "Plays the song whose lyrics match a line you remember, with the Jelly Jams Backend. You'll be asked for the line after you invoke it.",
             comment: "Description of the lyric match intent shown in the Shortcuts gallery and Siri suggestion sheets."
         ),
         categoryName: LocalizedStringResource(
