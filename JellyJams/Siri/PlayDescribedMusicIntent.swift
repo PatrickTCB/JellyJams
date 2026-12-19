@@ -59,10 +59,7 @@ extension MusicDescriptionQuery: EntityStringQuery {
 ///
 /// This is the explicit face of `/text-to-tunes`: a spoken or Shortcuts-
 /// supplied description goes straight to the backend with no library search
-/// first. The implicit face is the fallback in ``TextToTunesPlaylist``,
-/// which reaches the same pipeline when the library cannot answer a
-/// free-form request. Both run ``TextToTunes``; a plain play request
-/// replaces whatever is currently playing.
+/// first. A plain play request replaces whatever is currently playing.
 ///
 /// The backend is optional, and the request needs it: with none configured
 /// the intent refuses with ``SiriIntentError/backendUnavailable``, pointing
@@ -115,20 +112,6 @@ struct PlayDescribedMusicIntent: AppIntent, AudioPlaybackIntent {
         let phrase = description.id.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !phrase.isEmpty, songCount >= 1 else {
             throw AppIntentError(wrapping: SiriIntentError.noMatch(description.id))
-        }
-        // Siri's generalisation is not a whitelist: a remembered lyric
-        // line sometimes binds here instead of to the lyric shortcut.
-        // The markers give it away, and the shared pipeline's lyric
-        // branch is the right endpoint for it.
-        if let line = LyricMatchPlaylist.phrase(in: phrase) {
-            _ = try await SiriPlayback.play(
-                LyricMatchPlaylist.candidate(query: line),
-                shuffleRequested: false,
-                queueLocation: nil,
-                player: services.player,
-                client: client
-            )
-            return .result()
         }
         guard let destination = TextToTunes.currentDestination() else {
             // Signed in to Jellyfin but no backend address — the feature
