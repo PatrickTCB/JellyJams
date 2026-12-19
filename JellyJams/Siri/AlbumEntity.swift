@@ -72,10 +72,17 @@ struct AlbumQuery {}
 
 extension AlbumQuery: EntityQuery {
     func entities(for identifiers: [AlbumEntity.ID]) async throws -> [AlbumEntity] {
-        let client = await AppServices.shared.session.client
-        guard let client else { return [] }
         var entities: [AlbumEntity] = []
+        let client = await AppServices.shared.session.client
         for id in identifiers {
+            // The default-playback sentinel resolves without a server,
+            // exactly like the synthetic playlists.
+            if id == DefaultPlaybackPlaylist.id {
+                let setting = await AppServices.shared.preferences.defaultPlayback
+                entities.append(DefaultPlaybackPlaylist.albumEntity(setting: setting))
+                continue
+            }
+            guard let client else { continue }
             if let item = try await client.item(byId: id), item.itemType == .musicAlbum {
                 entities.append(AlbumEntity(item: item, artworkURL: client.artworkURL(for: item, size: 600)))
             }
@@ -108,9 +115,17 @@ extension AlbumQuery: EntityStringQuery {
         let result = try await client.getItems(
             includeItemTypes: [.musicAlbum], recursive: true, searchTerm: string, limit: 10
         )
-        return (result.items ?? []).map {
+        let albums = (result.items ?? []).map {
             AlbumEntity(item: $0, artworkURL: client.artworkURL(for: $0, size: 600))
         }
+        if albums.isEmpty {
+            // A miss still resolves — to the user's default playback — so
+            // the request completes instead of leaving Siri cascading into
+            // another intent's parameter prompt.
+            let setting = await AppServices.shared.preferences.defaultPlayback
+            return [DefaultPlaybackPlaylist.albumEntity(setting: setting)]
+        }
+        return albums
     }
 }
 

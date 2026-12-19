@@ -12,6 +12,12 @@ import Foundation
 /// ``DefaultPlaybackSetting`` and plays that instead — which is also what
 /// keeps the setting's shuffle/repeat confined to open-ended requests: a
 /// named request can never resolve to this id.
+///
+/// The id now also answers a library miss on every Siri path: a request that
+/// matches nothing resolves to this sentinel (in whatever entity shape the
+/// path needs — see the shaped builders below) so it completes with the
+/// user's default instead of leaving Siri cascading into another intent's
+/// parameter prompt.
 enum DefaultPlaybackPlaylist {
     static let id = "jellyjams.default-playback"
 
@@ -27,6 +33,34 @@ enum DefaultPlaybackPlaylist {
     static func entity(setting: DefaultPlaybackSetting?) -> PlaylistEntity {
         PlaylistEntity(id: id, title: title(setting: setting))
     }
+
+    /// Song-shaped stand-in for ``SongQuery``: a song-phrase miss resolves
+    /// to this so the request still completes, and ``SiriPlayback`` reads
+    /// the default back out of the id ahead of the kind switch.
+    static func songEntity(setting: DefaultPlaybackSetting?) -> SongEntity {
+        SongEntity(
+            item: BaseItemDto(id: id, name: title(setting: setting), type: .audio),
+            artworkURL: nil
+        )
+    }
+
+    /// Album-shaped stand-in for ``AlbumQuery``, same contract as
+    /// ``songEntity(setting:)``.
+    static func albumEntity(setting: DefaultPlaybackSetting?) -> AlbumEntity {
+        AlbumEntity(
+            item: BaseItemDto(id: id, name: title(setting: setting), type: .musicAlbum),
+            artworkURL: nil
+        )
+    }
+
+    /// Artist-shaped stand-in for ``ArtistQuery``, same contract as
+    /// ``songEntity(setting:)``.
+    static func artistEntity(setting: DefaultPlaybackSetting?) -> ArtistEntity {
+        ArtistEntity(
+            item: BaseItemDto(id: id, name: title(setting: setting), type: .musicArtist),
+            artworkURL: nil
+        )
+    }
     #endif
 }
 
@@ -36,10 +70,9 @@ enum DefaultPlaybackPlaylist {
 /// plays a shuffle of the user's favourite songs (all songs when nothing is
 /// favourited). Encoding this as a real entity means the behaviour survives
 /// the system's identifier-based rehydration, which would strip any in-memory
-/// marker. Open-ended requests now resolve through
+/// marker. Open-ended requests and library misses now resolve through
 /// ``DefaultPlaybackPlaylist`` instead; this remains what an unset default
-/// plays, an explicit choice in the Shortcuts pickers, and the classic-Siri
-/// handler's fallback for a missing or unresolvable identifier.
+/// plays and an explicit choice in the Shortcuts pickers.
 enum FavouriteSongsPlaylist {
     static let id = "jellyjams.favourite-songs"
     static let title = "Favourite Songs"

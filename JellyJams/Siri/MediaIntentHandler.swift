@@ -128,7 +128,14 @@ final class MediaIntentHandler: NSObject, INPlayMediaIntentHandling {
             // matched rather than failing the whole interaction.
             return .noMatch
         }
-        return candidates.isEmpty ? .noMatch : .items(candidates)
+        if candidates.isEmpty {
+            // A miss still resolves — to the user's default playback — so
+            // the request completes instead of failing or leaving Siri
+            // cascading into another intent's parameter prompt.
+            let setting = services.preferences.defaultPlayback
+            return .items([DefaultPlaybackPlaylist.candidate(setting: setting)])
+        }
+        return .items(candidates)
     }
 
     @MainActor
@@ -153,12 +160,6 @@ final class MediaIntentHandler: NSObject, INPlayMediaIntentHandling {
         let name = Self.normalized(name)
         let artist = Self.normalized(artist)
 
-        // A remembered lyric line ("that goes …", "with the lyrics …") is
-        // not a name: the markers ride along when Siri binds the request
-        // to a play template, and only the backend's lyric search can
-        // answer them — so they go straight to the lyric sentinel, ahead
-        // of any library search.
-        let lyricLine = name.flatMap(LyricMatchPlaylist.phrase(in:))
         switch mediaType {
         case .playlist:
             var found = try await SiriAudioSearch.search(kind: .playlist, matching: name ?? "", client: client)
@@ -174,26 +175,10 @@ final class MediaIntentHandler: NSObject, INPlayMediaIntentHandling {
         case .artist:
             return try await SiriAudioSearch.search(kind: .artist, matching: artist ?? name ?? "", client: client)
         case .song:
-            if let lyricLine, let fallback = LyricMatchPlaylist.fallbackCandidate(for: lyricLine) {
-                return [fallback]
-            }
             return try await SiriAudioSearch.search(kind: .song, matching: name ?? "", artist: artist, client: client)
         default:
             if let name {
-                if let lyricLine, let fallback = LyricMatchPlaylist.fallbackCandidate(for: lyricLine) {
-                    return [fallback]
-                }
-                let found = try await SiriAudioSearch.search(matching: name, artist: artist, client: client)
-                let phrase = artist.map { "\(name) by \($0)" } ?? name
-                if found.isEmpty, let fallback = TextToTunesPlaylist.fallbackCandidate(for: phrase) {
-                    // The library has nothing for these free-form words, so
-                    // they read as a description rather than a name — the
-                    // Text to Tunes sentinel takes them to the backend. A
-                    // request qualified by media type is a named item, and
-                    // a miss there stays a miss.
-                    return [fallback]
-                }
-                return found
+                return try await SiriAudioSearch.search(matching: name, artist: artist, client: client)
             }
             if let artist {
                 return try await SiriAudioSearch.search(kind: .artist, matching: artist, client: client)
@@ -277,27 +262,23 @@ final class MediaIntentHandler: NSObject, INPlayMediaIntentHandling {
     /// Turns a resolved identifier back into a full ``SiriCandidate``,
     /// rehydrating from the server so playback sees a fresh item. The
     /// synthetic items pass through untouched — ``SiriPlayback`` applies
-    /// the user's setting when it sees the default id, decodes the phrase
-    /// when it sees the Text to Tunes prefix, and decodes the lyric line
-    /// when it sees the lyric-match prefix. A missing or unresolvable
-    /// identifier falls back to the favourites shuffle, which covers
-    /// open-ended requests that skip resolution entirely.
+    /// the user's setting when it sees the default id and shuffles the
+    /// favourites when it sees theirs. A missing or unresolvable identifier
+    /// — an open-ended request that skipped resolution, or a stale id —
+    /// plays the user's default, the same answer a library miss gets.
     @MainActor
     private static func candidate(identifier: String?, client: JellyfinService) async throws -> SiriCandidate {
+        let setting = AppServices.shared.preferences.defaultPlayback
         if identifier == DefaultPlaybackPlaylist.id {
-            return DefaultPlaybackPlaylist.candidate(setting: AppServices.shared.preferences.defaultPlayback)
+            return DefaultPlaybackPlaylist.candidate(setting: setting)
         }
-        if let identifier, let phrase = TextToTunesPlaylist.query(in: identifier) {
-            return TextToTunesPlaylist.candidate(query: phrase)
-        }
-        if let identifier, let phrase = LyricMatchPlaylist.query(in: identifier) {
-            return LyricMatchPlaylist.candidate(query: phrase)
+        if identifier == FavouriteSongsPlaylist.id {
+            return FavouriteSongsPlaylist.candidate()
         }
         guard let identifier,
-              identifier != FavouriteSongsPlaylist.id,
               let item = try await client.item(byId: identifier)
         else {
-            return FavouriteSongsPlaylist.candidate()
+            return DefaultPlaybackPlaylist.candidate(setting: setting)
         }
 
         let artwork = client.artworkURL(for: item, size: 600)

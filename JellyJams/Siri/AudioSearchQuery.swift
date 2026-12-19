@@ -14,7 +14,8 @@ extension AudioEntity {
     /// An open-ended request (`.unspecified`) resolves to the
     /// ``DefaultPlaybackPlaylist`` sentinel, which ``SiriPlayback`` swaps for
     /// the user's configured default at play time (favourites shuffle when
-    /// unset).
+    /// unset). A search that matches nothing resolves to the same sentinel:
+    /// a miss plays the default rather than leaving the request unresolved.
     struct AudioSearchQuery {}
 }
 
@@ -25,18 +26,13 @@ extension AudioEntity.AudioSearchQuery: IntentValueQuery {
 
         switch input.criteria {
         case .searchQuery(let query):
-            if let line = LyricMatchPlaylist.phrase(in: query),
-               let fallback = await LyricMatchPlaylist.fallbackCandidate(for: line) {
-                // A remembered lyric line, not a name: the lyric sentinel
-                // takes it to the backend's lyric search at play time.
-                return [AudioEntity(candidate: fallback)]
-            }
             let found = try await SiriAudioSearch.search(matching: query, client: client)
-            if found.isEmpty, let fallback = await TextToTunesPlaylist.fallbackCandidate(for: query) {
-                // Nothing in the library answers these words, so they read
-                // as a description rather than a name: the Text to Tunes
-                // sentinel takes them to the backend at play time.
-                return [AudioEntity(candidate: fallback)]
+            if found.isEmpty {
+                // A miss still resolves — to the user's default playback —
+                // so the request completes instead of leaving Siri
+                // cascading into another intent's parameter prompt.
+                let setting = await AppServices.shared.preferences.defaultPlayback
+                return [AudioEntity(candidate: DefaultPlaybackPlaylist.candidate(setting: setting))]
             }
             return found.map(AudioEntity.init(candidate:))
         case .unspecified:

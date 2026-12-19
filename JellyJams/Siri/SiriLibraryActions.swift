@@ -22,7 +22,7 @@ enum SiriLibraryActions {
         playlists: PlaylistStore
     ) async throws -> String {
         // A synthetic playlist — the favourites shuffle, the default-playback
-        // sentinel, Text to Tunes — has no server-side counterpart to add to.
+        // sentinel — has no server-side counterpart to add to.
         guard let destinationId = playlist.item?.id else {
             throw AppIntentError(wrapping: SiriIntentError.itemUnavailable)
         }
@@ -30,9 +30,9 @@ enum SiriLibraryActions {
         let subject: String
         switch entity {
         case .song(let song):
-            // A lyric-match sentinel names a search, not a track the server
-            // holds, so there is nothing to add.
-            guard let id = song.item?.id, LyricMatchPlaylist.query(in: id) == nil else {
+            // A sentinel song names the default playback, not a track the
+            // server holds, so there is nothing to add.
+            guard let id = song.item?.id, id != DefaultPlaybackPlaylist.id else {
                 throw AppIntentError(wrapping: SiriIntentError.itemUnavailable)
             }
             ids = [id]
@@ -62,7 +62,7 @@ enum SiriLibraryActions {
         bans: BanStore
     ) async throws -> String {
         let item = try await resolve(entity, client: client)
-        guard let id = item.id, LyricMatchPlaylist.query(in: id) == nil else {
+        guard let id = item.id, id != DefaultPlaybackPlaylist.id else {
             throw AppIntentError(wrapping: SiriIntentError.itemUnavailable)
         }
         switch state {

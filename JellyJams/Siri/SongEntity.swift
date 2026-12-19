@@ -75,7 +75,7 @@ extension SongEntity: Hashable {
 // MARK: - SongQuery
 
 /// Rehydrates song entities from the server when Siri asks for a previously
-/// resolved track (disambiguation picks, Shortcuts runs). The lyric-match
+/// resolved track (disambiguation picks, Shortcuts runs). The default-playback
 /// sentinel resolves without a server, exactly like the synthetic playlists.
 struct SongQuery {}
 
@@ -84,8 +84,9 @@ extension SongQuery: EntityQuery {
         var entities: [SongEntity] = []
         let client = await AppServices.shared.session.client
         for id in identifiers {
-            if let phrase = LyricMatchPlaylist.query(in: id) {
-                entities.append(LyricMatchPlaylist.songEntity(query: phrase))
+            if id == DefaultPlaybackPlaylist.id {
+                let setting = await AppServices.shared.preferences.defaultPlayback
+                entities.append(DefaultPlaybackPlaylist.songEntity(setting: setting))
                 continue
             }
             if let client, let item = try await client.item(byId: id), item.itemType == .audio {
@@ -115,15 +116,6 @@ extension SongQuery: EntityQuery {
 
 extension SongQuery: EntityStringQuery {
     func entities(matching string: String) async throws -> [SongEntity] {
-        // A remembered lyric line is not a name: when Siri binds "Play
-        // the song that goes …" to the plain song phrase instead of the
-        // lyric one, the markers ride in at the front of the span.
-        // Recognise them here so the misroute still reaches the backend's
-        // lyric search at play time, instead of dying as a library miss
-        // Siri cannot resolve ("I can't do that using Jelly Jams").
-        if let line = LyricMatchPlaylist.phrase(in: string) {
-            return [LyricMatchPlaylist.songEntity(query: line)]
-        }
         let client = await AppServices.shared.session.client
         guard let client else { return [] }
         // Spoken phrase parameters arrive here (e.g. "Whiplash by
@@ -135,6 +127,13 @@ extension SongQuery: EntityStringQuery {
         let songs = candidates.compactMap { candidate -> SongEntity? in
             guard candidate.kind == .song, let item = candidate.item else { return nil }
             return SongEntity(item: item, artworkURL: candidate.artworkURL)
+        }
+        if songs.isEmpty {
+            // A miss still resolves — to the user's default playback — so
+            // the request completes instead of leaving Siri cascading into
+            // another intent's parameter prompt.
+            let setting = await AppServices.shared.preferences.defaultPlayback
+            return [DefaultPlaybackPlaylist.songEntity(setting: setting)]
         }
         return Array(songs.prefix(10))
     }

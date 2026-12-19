@@ -19,9 +19,13 @@ enum SiriPlayback {
     /// Songs play alone, albums and playlists play from their first track,
     /// and an artist shuffles their whole catalogue. The
     /// ``DefaultPlaybackPlaylist`` sentinel expands to the user's configured
-    /// default, transport settings included. A plain play request replaces
-    /// whatever is currently playing; `queueLocation` moves the tracks
-    /// elsewhere in the queue when the request said so.
+    /// default, transport settings included — recognised by id ahead of the
+    /// kind switch, because the queries answer a library miss with a
+    /// default-shaped entity of whatever kind the path needed. The
+    /// ``FavouriteSongsPlaylist`` sentinel expands to the favourites
+    /// shuffle. A plain play request replaces whatever is currently
+    /// playing; `queueLocation` moves the tracks elsewhere in the queue
+    /// when the request said so.
     ///
     /// Returns what is now playing, for the caller's dialog.
     @MainActor
@@ -42,33 +46,17 @@ enum SiriPlayback {
         var repeatOverride: RepeatMode?
         var nowPlaying: String
         if repeatRequested { repeatOverride = .repeatAll }
-        if let phrase = LyricMatchPlaylist.query(in: candidate.id) {
-            // A remembered lyric line, arrived through whichever Siri
-            // surface claimed the request: the backend's lyric search
-            // names the one song it belongs to, and only the best match
-            // plays — the same contract as ``PlayLyricMatchIntent``. Checked
-            // before the normal library lookup so the sentinel id is never
-            // sent to Jellyfin. A missing backend throws `backendUnavailable`;
-            // any search failure reads as "nothing matched", because to the
-            // listener that is what happened.
-            guard let destination = BackendDestination.current() else {
-                throw AppIntentError(wrapping: SiriIntentError.backendUnavailable)
-            }
-            do {
-                let matches = try await LyricSearch.tracks(
-                    query: phrase,
-                    limit: LyricSearch.bestMatchLimit,
-                    destination: destination,
-                    client: client
-                )
-                guard let best = matches.first else {
-                    throw AppIntentError(wrapping: SiriIntentError.noMatch(phrase))
-                }
-                tracks = [best]
-                nowPlaying = best.displayName
-            } catch {
-                throw AppIntentError(wrapping: SiriIntentError.noMatch(phrase))
-            }
+        if candidate.id == DefaultPlaybackPlaylist.id {
+            // Open-ended requests and library misses alike: the user's
+            // configured default, whatever entity shape carried the id.
+            let setting = AppServices.shared.preferences.defaultPlayback
+            let resolved = try await DefaultPlaybackResolver.resolve(setting: setting, client: client)
+            tracks = resolved.tracks
+            alwaysShuffle = resolved.shuffled
+            // The setting supplies repeat only when the request didn't
+            // ask for its own.
+            if !repeatRequested { repeatOverride = resolved.repeatMode }
+            nowPlaying = candidate.title
         } else {
             switch candidate.kind {
             case .song:
@@ -93,37 +81,7 @@ enum SiriPlayback {
                 alwaysShuffle = true
                 nowPlaying = candidate.title
             case .playlist:
-                if let phrase = TextToTunesPlaylist.query(in: candidate.id) {
-                    // The Text to Tunes fallback: these words found nothing in
-                    // the library, so the backend picks the songs instead — the
-                    // sheet's own pipeline, played like any other queue. Every
-                    // failure along the way reads as "nothing matched", because
-                    // to the listener that is what happened.
-                    // The fallback hinges on a configured backend (resolution
-                    // offered the sentinel on that gate); a destination that
-                    // went away since says so, rather than pretending it searched.
-                    guard let destination = TextToTunes.currentDestination() else {
-                        throw AppIntentError(wrapping: SiriIntentError.backendUnavailable)
-                    }
-                    do {
-                        tracks = try await TextToTunes.tracks(
-                            description: phrase,
-                            limit: TextToTunes.defaultSongLimit,
-                            destination: destination,
-                            client: client
-                        )
-                    } catch {
-                        throw AppIntentError(wrapping: SiriIntentError.noMatch(phrase))
-                    }
-                } else if candidate.id == DefaultPlaybackPlaylist.id {
-                    let setting = AppServices.shared.preferences.defaultPlayback
-                    let resolved = try await DefaultPlaybackResolver.resolve(setting: setting, client: client)
-                    tracks = resolved.tracks
-                    alwaysShuffle = resolved.shuffled
-                    // The setting supplies repeat only when the request didn't
-                    // ask for its own.
-                    if !repeatRequested { repeatOverride = resolved.repeatMode }
-                } else if candidate.id == FavouriteSongsPlaylist.id {
+                if candidate.id == FavouriteSongsPlaylist.id {
                     tracks = try await PlayerController.fallbackQueue(client: client)
                 } else {
                     guard let item = try await client.item(byId: candidate.id) else {
