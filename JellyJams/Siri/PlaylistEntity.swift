@@ -14,8 +14,8 @@ enum PlaylistOwnerUnion {
 /// A playlist in the Jellyfin library, in the form Siri understands.
 ///
 /// Schema properties are computed from the stored ``item`` snapshot. An entity
-/// with no item is a synthetic playlist (``FavouriteSongsPlaylist``,
-/// ``DefaultPlaybackPlaylist``, or ``TextToTunesPlaylist``).
+/// with no item is a synthetic playlist (``FavouriteSongsPlaylist`` or
+/// ``DefaultPlaybackPlaylist``).
 @AppEntity(schema: .audio.playlist)
 struct PlaylistEntity {
     static let defaultQuery = PlaylistQuery()
@@ -91,8 +91,7 @@ extension PlaylistEntity: Hashable {
 
 /// Rehydrates playlist entities from the server when Siri asks for a
 /// previously resolved playlist. The synthetic playlists — the favourites
-/// shuffle, the default-playback sentinel, and the Text to Tunes fallback —
-/// resolve without a server.
+/// shuffle and the default-playback sentinel — resolve without a server.
 struct PlaylistQuery {}
 
 extension PlaylistQuery: EntityQuery {
@@ -100,10 +99,6 @@ extension PlaylistQuery: EntityQuery {
         var entities: [PlaylistEntity] = []
         let client = await AppServices.shared.session.client
         for id in identifiers {
-            if let phrase = TextToTunesPlaylist.query(in: id) {
-                entities.append(TextToTunesPlaylist.entity(query: phrase))
-                continue
-            }
             if id == DefaultPlaybackPlaylist.id {
                 let setting = await AppServices.shared.preferences.defaultPlayback
                 entities.append(DefaultPlaybackPlaylist.entity(setting: setting))
@@ -151,6 +146,13 @@ extension PlaylistQuery: EntityStringQuery {
         entities.append(contentsOf: (result.items ?? []).map {
             PlaylistEntity(item: $0, artworkURL: client.artworkURL(for: $0, size: 600))
         })
+        if entities.isEmpty {
+            // A miss still resolves — to the user's default playback — so
+            // the request completes instead of leaving Siri cascading into
+            // another intent's parameter prompt.
+            let setting = await AppServices.shared.preferences.defaultPlayback
+            return [DefaultPlaybackPlaylist.entity(setting: setting)]
+        }
         return entities
     }
 }

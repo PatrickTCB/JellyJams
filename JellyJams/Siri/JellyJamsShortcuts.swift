@@ -17,17 +17,24 @@ import AppIntents
 ///
 /// Free-text descriptions of music — nothing the library is asked to name —
 /// bind to ``PlayDescribedMusicIntent``, the explicit route to the backend's
-/// Text to Tunes. The same pipeline also answers schema and classic-Siri
-/// requests the library cannot match, through the ``TextToTunesPlaylist``
-/// fallback.
+/// Text to Tunes.
 ///
-/// A remembered lyric line — "Play the song that goes …" — binds to
-/// ``PlayLyricMatchIntent``, which plays the one song the backend's lyric
-/// search matches best. Siri does not always pick that phrase, though:
-/// the same words fit the plain song phrases and the SiriKit Media
-/// domain, so every path that receives them recognises the lyric markers
-/// and resolves them to the ``LyricMatchPlaylist`` sentinel instead of a
-/// library miss — whichever door Siri picks leads to the same search.
+/// A remembered lyric line binds to ``PlayLyricMatchIntent`` in two steps:
+/// the parameterless phrase ("Play a song based on the lyrics in Jelly
+/// Jams") invokes the intent, and Siri asks for the line — the required
+/// parameter the phrase leaves unfilled — before the backend's lyric search
+/// names the one song it belongs to. One-step slot phrases ("Play the song
+/// that goes …") were dropped: they only generalise on Apple-Intelligence
+/// devices, and the slot is what misrouted ordinary requests into the
+/// lyric parameter prompt.
+///
+/// A request that matches nothing in the library resolves to the user's
+/// default playback on every path — the schema query, the classic-Siri
+/// handler, and each entity query answer a miss with the
+/// ``DefaultPlaybackPlaylist`` sentinel (in whatever entity shape the path
+/// needs). A miss therefore completes with the same playback "Play some
+/// music" starts, instead of leaving Siri cascading into another intent's
+/// parameter prompt.
 ///
 /// ``PlayAudioIntent`` carries the schema-backed request and deliberately has
 /// no phrases: its `audioEntity` is a `@UnionValue`, which phrases cannot
@@ -86,39 +93,23 @@ struct JellyJamsShortcuts: AppShortcutsProvider {
             systemImageName: "sparkles"
          )
 
-         // A remembered lyric line: the words go to the backend's lyric
-         // search, which names the one song they belong to. Like Text to
-         // Tunes, the placeholder takes any spoken words, and the phrases
-         // cannot be conditioned on a configured backend — the intent
-         // itself refuses without one, see ``PlayLyricMatchIntent``.
+         // A remembered lyric line, two steps: the exact phrase invokes
+         // the intent, Siri asks for the line (the required parameter the
+         // phrase leaves unfilled), and the backend's lyric search names
+         // the one song it belongs to. Parameterless on purpose — slot
+         // phrases only generalise on Apple-Intelligence devices and are
+         // what misrouted ordinary requests into the lyric prompt. The
+         // phrases cannot be conditioned on a configured backend — the
+         // intent itself refuses without one, see ``PlayLyricMatchIntent``.
          AppShortcut(
              intent: PlayLyricMatchIntent(),
              phrases: [
-                  "Play the song that goes \(\.$lyrics) in \(AppShortcutPhraseToken.applicationName)",
-                  "Play the song that goes \(\.$lyrics) using \(AppShortcutPhraseToken.applicationName)",
-                  "Play the song with the lyrics \(\.$lyrics) in \(AppShortcutPhraseToken.applicationName)",
-                  "Play the song with the lyrics \(\.$lyrics) using \(AppShortcutPhraseToken.applicationName)",
+                  "Play a song based on the lyrics in \(AppShortcutPhraseToken.applicationName)",
+                  "Play a song based on the lyrics using \(AppShortcutPhraseToken.applicationName)",
               ],
              shortTitle: "Play Lyric Match",
              systemImageName: "text.quote"
           )
-
-         // Named-item plays; the spoken placeholder binds through the
-         // `\(\.$x)` parameter form, matching values offered by
-         // `suggestedEntities()`.
-        AppShortcut(
-            intent: PlaySongIntent(),
-            phrases: [
-                 "Play \(\.$song) in \(AppShortcutPhraseToken.applicationName)",
-                 "Play song \(\.$song) in \(AppShortcutPhraseToken.applicationName)",
-                 "Play the song \(\.$song) in \(AppShortcutPhraseToken.applicationName)",
-                 "Play \(\.$song) using \(AppShortcutPhraseToken.applicationName)",
-                 "Play song \(\.$song) using \(AppShortcutPhraseToken.applicationName)",
-                 "Play the song \(\.$song) using \(AppShortcutPhraseToken.applicationName)",
-             ],
-            shortTitle: "Play Song",
-            systemImageName: "music.note"
-         )
 
         AppShortcut(
             intent: PlayAlbumIntent(),
