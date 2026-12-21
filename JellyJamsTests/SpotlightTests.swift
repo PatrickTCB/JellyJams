@@ -57,9 +57,12 @@ final class SpotlightTests: XCTestCase {
 
     private func selection(
         _ favourites: SpotlightSelection.Favourites = [:],
-        removals: Set<String> = [], account: String = "account"
+        removals: Set<String> = [], account: String = "account", serverId: String = "server-id"
     ) -> SpotlightSelection {
-        SpotlightSelection(account: account, downloads: downloads, pins: pins.entries, favourites: favourites, removals: removals)
+        SpotlightSelection(
+            account: account, serverId: serverId, downloads: downloads,
+            pins: pins.entries, favourites: favourites, removals: removals
+        )
     }
 
     private func saveSong() {
@@ -93,7 +96,11 @@ final class SpotlightTests: XCTestCase {
         XCTAssertEqual(song.attributeSet.duration, 120)
         XCTAssertEqual(song.attributeSet.audioTrackNumber, 5)
         XCTAssertEqual(song.attributeSet.thumbnailURL, downloads.artworkDirectory.appending(path: "cover.jpg"))
-        XCTAssertNil(song.attributeSet.contentURL)
+        // Every result carries the link that opens it; a song asks for
+        // playback, having no detail page.
+        XCTAssertEqual(song.attributeSet.contentURL, URL(string: "jellyjams://server-id/song?startplayback=true"))
+        let album = try XCTUnwrap(items.values.first { $0.id.kind == .album }).searchableItem()
+        XCTAssertEqual(album.attributeSet.contentURL, URL(string: "jellyjams://server-id/album"))
         XCTAssertNil(song.attributeSet.url)
         XCTAssertEqual(song.expirationDate, .distantFuture)
     }
@@ -380,7 +387,7 @@ final class SpotlightTests: XCTestCase {
         await expectResults([])
     }
 
-    func testDownloadRestrictionHidesFilesAndPreventsPlaybackFromAnOldResult() async throws {
+    func testDownloadRestrictionHidesFilesAndKeepsAnOldResultFromPlayingThem() async throws {
         let session = try restoredSession()
         let user = try XCTUnwrap(session.currentUser)
         URLProtocolStub.handler = { (try emptyResponse(for: $0, statusCode: 200), emptyItemsPayload) }
@@ -398,11 +405,21 @@ final class SpotlightTests: XCTestCase {
             authenticationProviderID: "auth", enableContentDownloading: false, passwordResetProviderID: "reset"
         )), from: try XCTUnwrap(session.client))
         await expectResults(["pin"])
+        // The result now opens as an ordinary link: with downloading
+        // restricted nothing on disk is offered, so the open falls through to
+        // the server, which no longer has the item either.
+        URLProtocolStub.handler = { request in
+            if request.url?.path.hasPrefix("/jellyfin/Items/") == true {
+                return (try emptyResponse(for: request, statusCode: 404), Data())
+            }
+            return (try emptyResponse(for: request, statusCode: 200), emptyItemsPayload)
+        }
         let player = PlayerController()
         player.configure(client: TestFixtures.offlineClient())
-        let router = LinkRouter(session: session, playbackRouter: PlaybackRouter(player: player))
-        router.handleSpotlight(result, downloads: downloads)
-        XCTAssertTrue(player.queue.isEmpty)
+        let router = LinkRouter(session: session, playbackRouter: PlaybackRouter(player: player), downloads: downloads)
+        XCTAssertTrue(router.handleSpotlight(result))
+        _ = await awaitEventually { router.errorMessage != nil }
+        XCTAssertTrue(player.queue.isEmpty, "A restricted account's saved file must not play")
         XCTAssertEqual(router.errorMessage, LinkRouter.itemUnavailableMessage)
     }
 
@@ -413,28 +430,38 @@ final class SpotlightTests: XCTestCase {
         return activity
     }
 
-    func testOpeningResultsChecksAccountAndUsesLocalTracksAndGroupDestinations() throws {
+    func testOpeningResultsChecksAccountAndUsesLocalTracksAndGroupDestinations() async throws {
         let session = try restoredSession()
         let user = try XCTUnwrap(session.currentUser)
         let player = PlayerController(defaults: try XCTUnwrap(UserDefaults(suiteName: suite)))
         player.configure(client: TestFixtures.offlineClient())
         defer { player.clearQueue() }
-        let router = LinkRouter(session: session, playbackRouter: PlaybackRouter(player: player))
+        let router = LinkRouter(session: session, playbackRouter: PlaybackRouter(player: player), downloads: downloads)
         saveSong()
         let song = try XCTUnwrap(downloads.downloadedTrack(id: "song"))
         var other = user
         other.id = "other-user"
-        XCTAssertFalse(router.handleSpotlight(try activity(song, user: other), downloads: downloads))
+        XCTAssertFalse(router.handleSpotlight(try activity(song, user: other)))
         other = user
         other.serverId = "other-server"
-        XCTAssertFalse(router.handleSpotlight(try activity(song, user: other), downloads: downloads))
-        XCTAssertFalse(router.handleSpotlight(NSUserActivity(activityType: CSSearchableItemActionType), downloads: downloads))
+        XCTAssertFalse(router.handleSpotlight(try activity(song, user: other)))
+        XCTAssertFalse(router.handleSpotlight(NSUserActivity(activityType: CSSearchableItemActionType)))
         XCTAssertTrue(player.queue.isEmpty)
 
-        XCTAssertTrue(router.handleSpotlight(try activity(song, user: user), downloads: downloads))
+        // A song result opens as its start-playback link, which plays the
+        // saved track with no server involved.
+        URLProtocolStub.handler = { request in
+            XCTFail("A downloaded song plays from disk: \(request.url?.path ?? "")")
+            return (try emptyResponse(for: request, statusCode: 500), Data())
+        }
+        XCTAssertTrue(router.handleSpotlight(try activity(song, user: user)))
+        _ = await awaitEventually { player.currentItem != nil }
         XCTAssertEqual(player.currentItem?.id, "song")
+
+        // A downloaded album opens its offline detail the same way.
         let album = try XCTUnwrap(downloads.downloadedAlbums().first)
-        XCTAssertTrue(router.handleSpotlight(try activity(album.item, user: user), downloads: downloads))
+        XCTAssertTrue(router.handleSpotlight(try activity(album.item, user: user)))
+        _ = await awaitEventually { router.pendingNavigation != nil }
         XCTAssertEqual(router.pendingNavigation?.section, .downloads)
         XCTAssertEqual(router.pendingNavigation?.download, DownloadedGroupRef(album))
         router.reset()
@@ -447,14 +474,52 @@ final class SpotlightTests: XCTestCase {
             XCTAssertEqual(request.url?.path, "/jellyfin/Items/playlist")
             return (try emptyResponse(for: request, statusCode: 200), singleItemPayload(id: "playlist", type: "Playlist"))
         }
-        let router = LinkRouter(session: session, playbackRouter: PlaybackRouter(player: PlayerController()))
+        let router = LinkRouter(session: session, playbackRouter: PlaybackRouter(player: PlayerController()), downloads: downloads)
         let playlist = TestFixtures.item(id: "playlist", type: .playlist)
         let result = try activity(playlist, user: XCTUnwrap(session.currentUser))
-        XCTAssertTrue(router.handleSpotlight(result, downloads: downloads))
+        XCTAssertTrue(router.handleSpotlight(result))
         _ = await awaitEventually { router.pendingNavigation != nil }
         XCTAssertEqual(router.pendingNavigation?.section, .playlists)
         XCTAssertEqual(router.pendingNavigation?.item.id, "playlist")
         XCTAssertNil(router.pendingNavigation?.download)
+    }
+
+    /// The URL scheme is the basis of the index: a link to a downloaded
+    /// collection opens its offline detail without touching the server.
+    func testLinkToDownloadedGroupOpensTheOfflineDetail() async throws {
+        let session = try restoredSession()
+        URLProtocolStub.handler = { request in
+            XCTFail("A downloaded group opens from disk: \(request.url?.path ?? "")")
+            return (try emptyResponse(for: request, statusCode: 500), Data())
+        }
+        saveSong()
+        let router = LinkRouter(
+            session: session, playbackRouter: PlaybackRouter(player: PlayerController()), downloads: downloads
+        )
+        router.handle(URL(string: "jellyjams://server-id/album")!)
+        _ = await awaitEventually { router.pendingNavigation != nil }
+        XCTAssertEqual(router.pendingNavigation?.section, .downloads)
+        XCTAssertEqual(router.pendingNavigation?.download?.id, "album")
+        XCTAssertNil(router.errorMessage)
+    }
+
+    /// A start-playback link to a downloaded song plays the saved file, so a
+    /// Spotlight song result works with no server at all.
+    func testStartPlaybackLinkToDownloadedSongPlaysTheSavedTrack() async throws {
+        let session = try restoredSession()
+        URLProtocolStub.handler = { request in
+            XCTFail("A downloaded song plays from disk: \(request.url?.path ?? "")")
+            return (try emptyResponse(for: request, statusCode: 500), Data())
+        }
+        saveSong()
+        let player = PlayerController(defaults: try XCTUnwrap(UserDefaults(suiteName: suite)))
+        player.configure(client: TestFixtures.offlineClient())
+        defer { player.clearQueue() }
+        let router = LinkRouter(session: session, playbackRouter: PlaybackRouter(player: player), downloads: downloads)
+        router.handle(URL(string: "jellyjams://server-id/song?startplayback=true")!)
+        _ = await awaitEventually { player.currentItem != nil }
+        XCTAssertEqual(player.currentItem?.id, "song")
+        XCTAssertNil(router.errorMessage)
     }
 }
 #endif
