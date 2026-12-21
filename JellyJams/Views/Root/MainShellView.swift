@@ -63,6 +63,21 @@ struct MainShellView: View {
         LibrarySection.libraryGroup(showingMixtapes: preferences.isBackendConfigured)
     }
 
+    /// The tab that hosts a section, and whether the section is pushed beneath
+    /// the item it opens. The iPhone Library hub groups every library section
+    /// under one tab whose root is not a section screen, so the section goes
+    /// beneath the item to keep the back stack natural; everywhere else each
+    /// section has its own tab. The platform split lives here rather than at
+    /// the call site, so no platform sees a constant-folded dead branch.
+    private func tabHosting(_ section: LibrarySection) -> (tab: LibrarySection, sectionBeneath: Bool) {
+        #if os(iOS)
+        let inHub = usesLibraryHub && librarySections.contains(section)
+        return (inHub ? .albums : section, inHub)
+        #else
+        return (section, false)
+        #endif
+    }
+
     var body: some View {
         playbackHost
             // Hosted here rather than by the toolbar button that raises it,
@@ -101,16 +116,10 @@ struct MainShellView: View {
             // the shell, so the push is never lost either way.
             .onChange(of: linkRouter.pendingNavigation, initial: true) { _, pending in
                 guard let pending else { return }
-                #if os(iOS)
-                // The Library hub hosts every library section under one tab.
-                let inHub = usesLibraryHub && librarySections.contains(pending.section)
-                #else
-                let inHub = false
-                #endif
-                let tab = inHub ? LibrarySection.albums : pending.section
+                let (tab, sectionBeneath) = tabHosting(pending.section)
                 selection = tab
                 let navigator = navigators.navigator(for: tab)
-                if inHub {
+                if sectionBeneath {
                     // The hub's root is not a section screen, so the section
                     // goes beneath the item to keep the back stack natural.
                     navigator.path.append(pending.section)
