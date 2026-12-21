@@ -87,6 +87,27 @@ final class LinkRouterTests: XCTestCase {
         XCTAssertNil(router.pendingNavigation)
     }
 
+    /// The shell's tab switch and the stack's push are staged together but
+    /// consumed independently, so one half clearing its signal can never take
+    /// the other half's — the race that used to lose the push or the switch.
+    func testTabSwitchAndPushAreStagedAndConsumedIndependently() async throws {
+        let (router, player) = try await signedInRouter(items: ["album-1": (200, singleItemPayload(id: "album-1", type: "MusicAlbum"))])
+
+        router.handle(link("album-1"))
+        await awaitOutcome(router, player: player)
+
+        XCTAssertEqual(router.pendingNavigation?.item.id, "album-1")
+        XCTAssertEqual(router.navigationRequest?.item.id, "album-1")
+
+        router.completePendingNavigation()
+        XCTAssertNil(router.pendingNavigation)
+        XCTAssertEqual(router.navigationRequest?.item.id, "album-1",
+                       "The push must not clear the shell's switch signal")
+
+        router.completeNavigationRequest()
+        XCTAssertNil(router.navigationRequest)
+    }
+
     /// The player's artwork and artist credit stage through ``navigate(to:)``
     /// directly — the item is already in hand, so no server round trip and no
     /// link to resolve. A song opens its album, as a song link does.
