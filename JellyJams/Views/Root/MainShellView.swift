@@ -63,19 +63,16 @@ struct MainShellView: View {
         LibrarySection.libraryGroup(showingMixtapes: preferences.isBackendConfigured)
     }
 
-    /// The tab that hosts a section, and whether the section is pushed beneath
-    /// the item it opens. The iPhone Library hub groups every library section
-    /// under one tab whose root is not a section screen, so the section goes
-    /// beneath the item to keep the back stack natural; everywhere else each
-    /// section has its own tab. The platform split lives here rather than at
-    /// the call site, so no platform sees a constant-folded dead branch.
-    private func tabHosting(_ section: LibrarySection) -> (tab: LibrarySection, sectionBeneath: Bool) {
+    /// The tab that hosts a section: the iPhone Library hub groups every
+    /// library section under one tab, whose stack then pushes the section
+    /// beneath the item; everywhere else each section has its own tab. The
+    /// platform split lives here rather than at the call site, so no platform
+    /// sees a constant-folded dead branch.
+    private func tabHosting(_ section: LibrarySection) -> LibrarySection {
         #if os(iOS)
-        let inHub = usesLibraryHub && librarySections.contains(section)
-        return (inHub ? .albums : section, inHub)
-        #else
-        return (section, false)
+        if usesLibraryHub && librarySections.contains(section) { return .albums }
         #endif
+        return section
     }
 
     var body: some View {
@@ -103,33 +100,20 @@ struct MainShellView: View {
             .onChange(of: preferences.isBackendConfigured) { _, active in
                 if !active, selection == .mixtapes { selection = .albums }
             }
-            // A link or Spotlight result stages its item as a pending
-            // navigation; the shell performs the whole hand-off here, in one
-            // place and in order — switch to the tab hosting the item's
-            // section, push the item onto that tab's navigator, clear the
-            // request. Two independent observers of a self-clearing signal
-            // (the old design) could race: the tab switch and the push could
-            // land in different update passes, and a push onto a stack that
-            // was still being built — or torn down around the switch — was
-            // lost, which is why the first tap used to land on the section
-            // and only the second opened the item. The navigators belong to
-            // the shell, so the push is never lost either way.
-            .onChange(of: linkRouter.pendingNavigation, initial: true) { _, pending in
-                guard let pending else { return }
-                let (tab, sectionBeneath) = tabHosting(pending.section)
-                selection = tab
-                let navigator = navigators.navigator(for: tab)
-                if sectionBeneath {
-                    // The hub's root is not a section screen, so the section
-                    // goes beneath the item to keep the back stack natural.
-                    navigator.path.append(pending.section)
-                }
-                if let download = pending.download {
-                    navigator.path.append(download)
-                } else {
-                    navigator.open(pending.item)
-                }
-                linkRouter.completePendingNavigation()
+            // A link or Spotlight result stages a navigation request; the
+            // shell's half of the hand-off is the tab switch. The push is the
+            // stack's half (see LibraryNavigationStack): it happens there,
+            // once the stack is on screen, because a path appended before its
+            // stack exists can be ignored by NavigationStack — which is why
+            // link opens used to land on the section root. The two halves
+            // consume separate signals (navigationRequest here,
+            // pendingNavigation in the stack), each cleared by its own
+            // consumer, so a push can never clear the signal the shell is
+            // still waiting on, or vice versa.
+            .onChange(of: linkRouter.navigationRequest, initial: true) { _, request in
+                guard let request else { return }
+                selection = tabHosting(request.section)
+                linkRouter.completeNavigationRequest()
             }
             #if os(iOS)
             // Swapping between the hub and the sidebar destroys the tab
@@ -295,7 +279,7 @@ struct MainShellView: View {
             }
 
             Tab("Library", systemImage: "square.stack", value: LibrarySection.albums) {
-                LibraryNavigationStack(navigator: navigators.navigator(for: .albums)) {
+                LibraryNavigationStack(hostedSections: librarySections, navigator: navigators.navigator(for: .albums)) {
                     LibraryHubView()
                         .toolbar { ToolbarItem(placement: .primaryAction) { AccountMenu() } }
                 }
@@ -316,7 +300,7 @@ struct MainShellView: View {
             }
 
             Tab(value: LibrarySection.downloads) {
-                LibraryNavigationStack(navigator: navigators.navigator(for: .downloads)) {
+                LibraryNavigationStack(hostedSections: [.downloads], navigator: navigators.navigator(for: .downloads)) {
                     DownloadsView()
                 }
                 .id(session.canDownload)
@@ -350,7 +334,7 @@ struct MainShellView: View {
             // user downloads without warning and without recourse, so the
             // feature is not offered there at all.
             Tab(value: LibrarySection.downloads) {
-                LibraryNavigationStack(navigator: navigators.navigator(for: .downloads)) {
+                LibraryNavigationStack(hostedSections: [.downloads], navigator: navigators.navigator(for: .downloads)) {
                     DownloadsView()
                 }
                 .id(session.canDownload)
@@ -384,7 +368,7 @@ struct MainShellView: View {
     /// section's scrolling bar (``TVScrollingBarSlot``) carries its contents
     /// instead. The shell's own actions ride the environment channel into it.
     @ViewBuilder private func sectionTab(_ section: LibrarySection) -> some View {
-        let content = LibraryNavigationStack(navigator: navigators.navigator(for: section)) {
+        let content = LibraryNavigationStack(hostedSections: [section], navigator: navigators.navigator(for: section)) {
             SectionRootView(section: section)
                 .toolbar {
                     // Text to Tunes is a Home-screen feature, so its button is

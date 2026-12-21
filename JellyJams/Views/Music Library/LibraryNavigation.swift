@@ -52,9 +52,21 @@ final class ShellNavigators {
 /// and resolves through the single destinations registered here, so the whole
 /// app pushes onto the one ``LibraryNavigator/path`` it is handed. The
 /// navigator comes from the shell's ``ShellNavigators`` rather than being
-/// created here: link and Spotlight opens are pushed onto it by
-/// ``MainShellView`` in one step, and a stack that owned its navigator could
-/// be created after — or destroyed around — that push and lose it.
+/// created here, so the back stack survives the tab content being rebuilt.
+///
+/// ``hostedSections`` names the library sections whose link navigations this
+/// stack answers: the shell switches to the tab hosting the section, and this
+/// stack pushes the item. A stack hosting more than one section is the iPhone
+/// Library hub, whose root is not itself a section screen, so the section is
+/// pushed beneath the item to keep the back stack natural. The default of no
+/// sections leaves a stack out of link routing entirely.
+///
+/// The push happens here, in the stack that renders it, rather than in the
+/// shell: a path appended before its stack is on screen can be ignored by
+/// `NavigationStack`, which is why link opens used to land on the section
+/// root and only a second tap opened the item. `onAppear` covers a request
+/// staged before the stack existed, `onChange` one staged while it is live,
+/// and the append is deferred a tick so the stack has finished appearing.
 ///
 /// The navigator is set on the `NavigationStack`, which supplies its root, and
 /// handed to every screen the stack pushes by
@@ -64,8 +76,10 @@ final class ShellNavigators {
 /// and genre pages whose ``SimilarItemsSection``, ``GenreChips`` and row menus
 /// push through it.
 struct LibraryNavigationStack<Root: View>: View {
+    var hostedSections: [LibrarySection] = []
     @Bindable var navigator: LibraryNavigator
     @ViewBuilder var root: () -> Root
+    @Environment(LinkRouter.self) private var linkRouter
 
     var body: some View {
         NavigationStack(path: $navigator.path) {
@@ -73,5 +87,30 @@ struct LibraryNavigationStack<Root: View>: View {
                 .libraryNavigationDestinations(navigator: navigator)
         }
         .environment(navigator)
+        .onAppear { applyPendingNavigation() }
+        .onChange(of: linkRouter.pendingNavigation) { _, _ in applyPendingNavigation() }
+    }
+
+    /// Pushes the staged navigation if this stack hosts its section, then
+    /// clears it. The append is deferred a tick so the stack has finished
+    /// appearing, and the request is re-checked inside the task: another
+    /// stack may have consumed it, or a newer one replaced it, meanwhile.
+    private func applyPendingNavigation() {
+        Task { @MainActor in
+            guard let pending = linkRouter.pendingNavigation,
+                  hostedSections.contains(pending.section)
+            else { return }
+            if hostedSections.count > 1 {
+                // The hub's root is not a section screen, so the section goes
+                // beneath the item to keep the back stack natural.
+                navigator.path.append(pending.section)
+            }
+            if let download = pending.download {
+                navigator.path.append(download)
+            } else {
+                navigator.open(pending.item)
+            }
+            linkRouter.completePendingNavigation()
+        }
     }
 }

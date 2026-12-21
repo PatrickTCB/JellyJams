@@ -7,6 +7,14 @@ import CoreSpotlight
 /// on macOS receives nothing: AppKit delivers the activity to the delegate
 /// and SwiftUI drops it.
 final class MacAppDelegate: NSObject, NSApplicationDelegate {
+    /// Links arrive here rather than through SwiftUI's `onOpenURL`: left to
+    /// itself, a `WindowGroup` opens a new window for every URL event on
+    /// macOS. Routing them here keeps the open in the existing window.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        let router = AppServices.shared.linkRouter
+        for url in urls { router.handle(url) }
+    }
+
     func application(_ application: NSApplication, willContinueUserActivityWithType userActivityType: String) -> Bool {
         if userActivityType == CSSearchableItemActionType { return true }
         handoverLogger.notice("[Handoff] AppKit willContinue type=\(userActivityType, privacy: .public)")

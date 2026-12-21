@@ -35,13 +35,17 @@ struct RootContainerView: View {
         // inspector so SwiftUI can add the column's width to the window.
         .frame(minWidth: session.isSignedIn ? nil : MainShellView.minimumWidth, minHeight: 300)
         #endif
-        // `jellyjams://` links arrive here on every platform — URL schemes,
-        // unlike Handoff activities, are delivered by SwiftUI on macOS too.
-        // The router checks the session itself, so a link landing on the
-        // login screen reports that rather than being dropped.
+        #if !os(macOS)
+        // `jellyjams://` links arrive here on iOS and tvOS. On macOS they
+        // come through ``MacAppDelegate`` instead: left to itself, a
+        // WindowGroup opens a new window for every URL event, and the
+        // delegate routes them into the existing window. The router checks
+        // the session itself, so a link landing on the login screen reports
+        // that rather than being dropped.
         .onOpenURL { url in
             linkRouter.handle(url)
         }
+        #endif
         #if os(iOS)
         .onContinueUserActivity(CSSearchableItemActionType) { activity in
             linkRouter.handleSpotlight(activity)

@@ -18,13 +18,14 @@ import CoreSpotlight
 /// song plays its saved file and a downloaded collection opens its offline
 /// detail — which is also what keeps a result working with no server.
 ///
-/// A navigation is staged as ``pendingNavigation`` rather than pushed here:
-/// each library tab owns its own ``LibraryNavigator``, so the shell switches
-/// to the tab hosting the item's section and pushes the item onto that tab's
-/// navigator in the same step. Playback needs no such hand-off — it goes
-/// through the playback router's surface, the same way every other play
-/// action does, so a monitored remote session is commanded rather than
-/// ditched.
+/// A navigation is staged rather than pushed here, in two halves that
+/// consume separate signals: the shell switches to the tab hosting the
+/// item's section on ``navigationRequest``, and the stack hosting that
+/// section pushes the item on ``pendingNavigation`` once it is on screen —
+/// a path appended before its stack exists can be ignored by
+/// `NavigationStack`. Playback needs no such hand-off — it goes through the
+/// playback router's surface, the same way every other play action does, so
+/// a monitored remote session is commanded rather than ditched.
 @MainActor
 @Observable
 final class LinkRouter {
@@ -37,10 +38,16 @@ final class LinkRouter {
         var download: DownloadedGroupRef?
     }
 
-    /// The item a link asked to open, waiting for the shell to switch to its
-    /// section's tab and push it. Cleared by ``completePendingNavigation()``
-    /// once taken.
+    /// The item a link asked to open, waiting for the stack hosting its
+    /// section to push it. Cleared by ``completePendingNavigation()`` once
+    /// pushed; until then it stays staged, so a stack that appears later
+    /// still pushes it.
     private(set) var pendingNavigation: PendingNavigation?
+    /// The latest request, for the shell's tab switch. Cleared by
+    /// ``completeNavigationRequest()`` once the shell has switched —
+    /// independently of the push, so a stack clearing ``pendingNavigation``
+    /// can never race the shell out of its switch.
+    private(set) var navigationRequest: PendingNavigation?
     private(set) var errorMessage: String?
 
     /// The message for an item the server won't show this user — deleted,
@@ -96,10 +103,16 @@ final class LinkRouter {
     }
     #endif
 
-    /// Called by the shell once it has switched tab and pushed
-    /// ``pendingNavigation`` onto that tab's navigator.
+    /// Called by the stack that pushed ``pendingNavigation``.
     func completePendingNavigation() {
         pendingNavigation = nil
+    }
+
+    /// Called by the shell once it has switched to ``navigationRequest``'s
+    /// tab. Clearing here (rather than leaving the last request staged)
+    /// means every new request is a fresh change the shell observes.
+    func completeNavigationRequest() {
+        navigationRequest = nil
     }
 
     func dismissError() {
@@ -112,7 +125,16 @@ final class LinkRouter {
         openTask?.cancel()
         openTask = nil
         pendingNavigation = nil
+        navigationRequest = nil
         errorMessage = nil
+    }
+
+    /// Stages a navigation for both consumers: the shell switches tab on
+    /// ``navigationRequest``, the stack hosting the section pushes on
+    /// ``pendingNavigation``.
+    private func stage(_ navigation: PendingNavigation) {
+        pendingNavigation = navigation
+        navigationRequest = navigation
     }
 
     private func open(_ link: ItemLink) async {
@@ -138,9 +160,9 @@ final class LinkRouter {
                 return
             }
             if !link.startPlayback, let group = downloads.downloadedGroup(itemID: link.itemId) {
-                pendingNavigation = PendingNavigation(
+                stage(PendingNavigation(
                     section: .downloads, item: group.item, download: DownloadedGroupRef(group)
-                )
+                ))
                 return
             }
         }
@@ -179,12 +201,12 @@ final class LinkRouter {
         playbackRouter.surface.play(tracks, shuffled: item.itemType == .musicArtist, source: item)
     }
 
-    /// Stages the item for the shell to push onto its section's tab. A song
-    /// opens its album — the stub carries the id the album page loads by, the
-    /// same way every other pushed stub does (see
-    /// ``BaseItemDto/albumNavigationItem``). Also the entry point for in-app
-    /// navigations (``PlayerView``), which pass an item already in hand rather
-    /// than a link to resolve.
+    /// Stages the item for the shell to switch to its section's tab and the
+    /// stack hosting that section to push. A song opens its album — the stub
+    /// carries the id the album page loads by, the same way every other
+    /// pushed stub does (see ``BaseItemDto/albumNavigationItem``). Also the
+    /// entry point for in-app navigations (``PlayerView``), which pass an
+    /// item already in hand rather than a link to resolve.
     func navigate(to item: BaseItemDto) {
         switch item.itemType {
         case .audio:
@@ -192,13 +214,13 @@ final class LinkRouter {
                 errorMessage = "This song has no album to open."
                 return
             }
-            pendingNavigation = PendingNavigation(section: .albums, item: album)
+            stage(PendingNavigation(section: .albums, item: album))
         case .musicAlbum:
-            pendingNavigation = PendingNavigation(section: .albums, item: item)
+            stage(PendingNavigation(section: .albums, item: item))
         case .musicArtist:
-            pendingNavigation = PendingNavigation(section: .artists, item: item)
+            stage(PendingNavigation(section: .artists, item: item))
         case .playlist:
-            pendingNavigation = PendingNavigation(section: .playlists, item: item)
+            stage(PendingNavigation(section: .playlists, item: item))
         default:
             errorMessage = "Jelly Jams can’t open this kind of library item."
         }
