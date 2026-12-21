@@ -20,7 +20,7 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
     ) -> Bool {
         if userActivity.activityType == CSSearchableItemActionType {
             let services = AppServices.shared
-            return services.linkRouter.handleSpotlight(userActivity, downloads: services.downloads)
+            return services.linkRouter.handleSpotlight(userActivity)
         }
         handoverLogger.notice("[Handoff] AppKit continue type=\(userActivity.activityType, privacy: .public) userInfo=\(String(describing: userActivity.userInfo), privacy: .public)")
         guard userActivity.activityType == PlaybackHandoff.activityType else { return false }

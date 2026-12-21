@@ -4,8 +4,10 @@ import CryptoKit
 import Foundation
 import UniformTypeIdentifiers
 
-/// Just the metadata Spotlight needs. Neither a Jellyfin URL nor the path to
-/// an audio file is part of a result. Opening one goes back through the app.
+/// Just the metadata Spotlight needs, plus the `jellyjams://` link that opens
+/// the item: a result opens as an ordinary link, the same path a shared link
+/// takes, so the URL scheme is the basis of the index. Neither a Jellyfin URL
+/// nor the path to an audio file is part of a result.
 struct SpotlightItem: Encodable, Equatable, Sendable {
     enum Kind: String, Encodable, Sendable {
         case song, album, artist, playlist
@@ -25,15 +27,6 @@ struct SpotlightItem: Encodable, Equatable, Sendable {
             case .song: .audio
             case .playlist: .playlist
             case .album, .artist: .content
-            }
-        }
-
-        var groupKind: DownloadStore.GroupKind? {
-            switch self {
-            case .song: nil
-            case .album: .album
-            case .artist: .artist
-            case .playlist: .playlist
             }
         }
     }
@@ -78,6 +71,9 @@ struct SpotlightItem: Encodable, Equatable, Sendable {
     let duration: Double?
     let trackNumber: Int?
     var thumbnailURL: URL?
+    /// The link that opens this item. Songs carry `startplayback=true` — they
+    /// have no detail page — and everything else opens the item.
+    var contentURL: URL?
     var isDownloaded = false
     var isFavourite = false
 
@@ -125,6 +121,7 @@ struct SpotlightItem: Encodable, Equatable, Sendable {
         attributes.duration = duration.map(NSNumber.init(value:))
         attributes.audioTrackNumber = trackNumber.map(NSNumber.init(value:))
         attributes.thumbnailURL = thumbnailURL
+        attributes.contentURL = contentURL
         attributes.local = NSNumber(value: isDownloaded)
         attributes.userCurated = true
         let details = [kind, artist, album, year.map(String.init)].compactNamed().filter { $0 != title }

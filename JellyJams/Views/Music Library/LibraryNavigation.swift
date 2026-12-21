@@ -21,12 +21,40 @@ final class LibraryNavigator {
     func open(_ genre: GenreRef) { path.append(genre) }
 }
 
-/// A `NavigationStack` bound to its own ``LibraryNavigator`` so every column
-/// keeps an independent back stack.
+/// The navigators the shell's tabs push onto, keyed by the tab's section.
+///
+/// The shell owns these rather than the stacks, so a link's push lands on
+/// state that outlives the tab content: a tab built after the push — or
+/// rebuilt around it — renders the path it finds waiting, where a
+/// stack-owned navigator could miss the request or lose the push. One
+/// navigator per `LibrarySection` up front keeps the lookup a plain read, so
+/// a tab body never has to create one mid-render.
+@MainActor
+@Observable
+final class ShellNavigators {
+    private(set) var byTab: [LibrarySection: LibraryNavigator] = Dictionary(
+        uniqueKeysWithValues: LibrarySection.allCases.map { ($0, LibraryNavigator()) }
+    )
+
+    func navigator(for tab: LibrarySection) -> LibraryNavigator { byTab[tab]! }
+
+    /// Drops every back stack, as destroying the tab content used to do when
+    /// the shell swapped layouts.
+    func reset() {
+        byTab = Dictionary(uniqueKeysWithValues: LibrarySection.allCases.map { ($0, LibraryNavigator()) })
+    }
+}
+
+/// A `NavigationStack` bound to a ``LibraryNavigator`` so every column keeps
+/// an independent back stack.
 ///
 /// Detail navigation across the app is value-based (`NavigationLink(value:)`)
 /// and resolves through the single destinations registered here, so the whole
-/// app pushes onto this one ``LibraryNavigator/path``.
+/// app pushes onto the one ``LibraryNavigator/path`` it is handed. The
+/// navigator comes from the shell's ``ShellNavigators`` rather than being
+/// created here: link and Spotlight opens are pushed onto it by
+/// ``MainShellView`` in one step, and a stack that owned its navigator could
+/// be created after — or destroyed around — that push and lose it.
 ///
 /// The navigator is set on the `NavigationStack`, which supplies its root, and
 /// handed to every screen the stack pushes by
@@ -35,19 +63,9 @@ final class LibraryNavigator {
 /// on the stack never reaches the pushed screens — the album, playlist, artist
 /// and genre pages whose ``SimilarItemsSection``, ``GenreChips`` and row menus
 /// push through it.
-///
-/// `hostedSections` names the library sections whose ``LinkRouter``
-/// navigations this stack answers — the shell switches to the tab hosting the
-/// section, and the stack declaring it pushes the item. A stack hosting more
-/// than one section is the iPhone Library hub, whose root is not itself a
-/// section screen, so the section is pushed beneath the item to keep the back
-/// stack natural. The default of no sections leaves a stack out of link
-/// routing entirely.
 struct LibraryNavigationStack<Root: View>: View {
-    var hostedSections: [LibrarySection] = []
+    @Bindable var navigator: LibraryNavigator
     @ViewBuilder var root: () -> Root
-    @State private var navigator = LibraryNavigator()
-    @Environment(LinkRouter.self) private var linkRouter
 
     var body: some View {
         NavigationStack(path: $navigator.path) {
@@ -55,19 +73,5 @@ struct LibraryNavigationStack<Root: View>: View {
                 .libraryNavigationDestinations(navigator: navigator)
         }
         .environment(navigator)
-        // `initial` covers a tab first built after the shell already
-        // switched to it: the pending item is waiting when the stack appears.
-        .onChange(of: linkRouter.pendingNavigation, initial: true) { _, pending in
-            guard let pending, hostedSections.contains(pending.section) else { return }
-            if hostedSections.count > 1 {
-                navigator.path.append(pending.section)
-            }
-            if let download = pending.download {
-                navigator.path.append(download)
-            } else {
-                navigator.open(pending.item)
-            }
-            linkRouter.completePendingNavigation()
-        }
     }
 }

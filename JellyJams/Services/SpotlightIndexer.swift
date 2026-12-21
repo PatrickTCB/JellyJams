@@ -86,6 +86,7 @@ final class SpotlightIndexer: NSObject {
         guard let user = session.currentUser, let client = session.client else { return nil }
         return SpotlightSelection(
             account: SpotlightItem.ID.account(for: user),
+            serverId: user.serverId,
             downloads: session.canDownload ? downloads : nil,
             pins: pins.entries,
             favourites: owner === client ? favourites : [:],

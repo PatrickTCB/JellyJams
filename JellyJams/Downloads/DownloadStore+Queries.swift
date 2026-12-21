@@ -125,6 +125,14 @@ extension DownloadStore {
         entries[id]?.track
     }
 
+    /// The saved track an item id names, or `nil` when it isn't downloaded.
+    /// Ids are compared as Jellyfin normalises them, so a link's compact or
+    /// hyphenated spelling resolves the same file.
+    func downloadedTrack(itemID: String) -> BaseItemDto? {
+        downloadedTrack(id: itemID)
+            ?? entries.values.first(where: { $0.track.id?.jellyfinID == itemID.jellyfinID })?.track
+    }
+
     /// The saved artwork file for `item`, or `nil` when there is none.
     ///
     /// Resolution follows ``artworkPair(for:)``'s priority — a song and its
@@ -299,6 +307,19 @@ extension DownloadStore {
     /// more (playlists by id always resolve while their record exists).
     func group(id: String, kind: GroupKind) -> DownloadGroup? {
         groups(kind: kind).first { $0.id == id }
+    }
+
+    /// A downloaded album, artist or playlist whose id matches `itemID`,
+    /// whichever kind it is — a link carries no kind. Ids are compared as
+    /// Jellyfin normalises them, and groups keyed by name match their name.
+    func downloadedGroup(itemID: String) -> DownloadGroup? {
+        let normalized = itemID.jellyfinID
+        for kind in [GroupKind.album, .artist, .playlist] {
+            if let match = groups(kind: kind).first(where: { $0.id.jellyfinID == normalized }) {
+                return match
+            }
+        }
+        return nil
     }
 
     /// Every downloaded song, newest download first.

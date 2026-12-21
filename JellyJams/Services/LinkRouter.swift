@@ -11,13 +11,20 @@ import CoreSpotlight
 /// In-app jumps to a library page (``PlayerView``'s artwork and artist
 /// credit) stage through ``navigate(to:)`` directly, with no link to resolve.
 ///
+/// A Spotlight result opens as an ordinary link: the index carries each
+/// item's URL, and a result the system delivers as a user activity rather
+/// than by opening that URL is routed through ``handle(_:)`` too, so both
+/// deliveries share one path. What is on disk opens from disk — a downloaded
+/// song plays its saved file and a downloaded collection opens its offline
+/// detail — which is also what keeps a result working with no server.
+///
 /// A navigation is staged as ``pendingNavigation`` rather than pushed here:
 /// each library tab owns its own ``LibraryNavigator``, so the shell switches
-/// to the tab hosting the item's section and that tab's
-/// ``LibraryNavigationStack`` takes the item from there. Playback needs no
-/// such hand-off — it goes through the playback router's surface, the same
-/// way every other play action does, so a monitored remote session is
-/// commanded rather than ditched.
+/// to the tab hosting the item's section and pushes the item onto that tab's
+/// navigator in the same step. Playback needs no such hand-off — it goes
+/// through the playback router's surface, the same way every other play
+/// action does, so a monitored remote session is commanded rather than
+/// ditched.
 @MainActor
 @Observable
 final class LinkRouter {
@@ -30,8 +37,9 @@ final class LinkRouter {
         var download: DownloadedGroupRef?
     }
 
-    /// The item a link asked to open, waiting for its section's stack to
-    /// push it. Cleared by ``completePendingNavigation()`` once taken.
+    /// The item a link asked to open, waiting for the shell to switch to its
+    /// section's tab and push it. Cleared by ``completePendingNavigation()``
+    /// once taken.
     private(set) var pendingNavigation: PendingNavigation?
     private(set) var errorMessage: String?
 
@@ -43,13 +51,17 @@ final class LinkRouter {
 
     private let session: SessionStore
     private let playbackRouter: PlaybackRouter
+    /// What is on disk, so a link to a downloaded item opens it without a
+    /// server. Nil in tests that only exercise the server path.
+    private let downloads: DownloadStore?
     /// The open under way, so a newer link cancels it rather than racing it
     /// to the same state.
     @ObservationIgnored private var openTask: Task<Void, Never>?
 
-    init(session: SessionStore, playbackRouter: PlaybackRouter) {
+    init(session: SessionStore, playbackRouter: PlaybackRouter, downloads: DownloadStore? = nil) {
         self.session = session
         self.playbackRouter = playbackRouter
+        self.downloads = downloads
     }
 
     /// Takes a delivered URL. Anything that isn't a well-formed link is
@@ -62,40 +74,30 @@ final class LinkRouter {
     }
 
     #if !os(tvOS)
-    /// A Spotlight result belongs to a single account. Songs have no detail
-    /// page, so selecting one plays the saved track. A downloaded collection
-    /// opens its offline detail, even on a cold launch before the first ping.
+    /// A Spotlight result belongs to a single account, which its identifier
+    /// carries; the open itself is the item's `jellyjams://` link, routed
+    /// through ``handle(_:)`` like any other. The index stores that URL on
+    /// every result, so a tap the system delivers by opening the URL and a
+    /// tap it delivers as this activity behave identically. Songs carry
+    /// `startplayback` — they have no detail page, and their indexed URL
+    /// asks for playback.
     @discardableResult
-    func handleSpotlight(_ activity: NSUserActivity, downloads: DownloadStore) -> Bool {
+    func handleSpotlight(_ activity: NSUserActivity) -> Bool {
         guard activity.activityType == CSSearchableItemActionType,
               let identifier = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String,
               let id = SpotlightItem.ID(identifier: identifier),
-              let user = session.currentUser, let client = session.client,
+              let user = session.currentUser, session.client != nil,
               id.account == SpotlightItem.ID.account(for: user) else { return false }
-
-        openTask?.cancel()
-        if id.kind == .song {
-            guard session.canDownload, let track = downloads.downloadedTrack(id: id.itemID)
-                ?? downloads.entries.values.first(where: { $0.track.id?.jellyfinID == id.itemID })?.track else {
-                errorMessage = Self.itemUnavailableMessage
-                return true
-            }
-            playbackRouter.surface.play([track])
-        } else if session.canDownload, let kind = id.kind.groupKind,
-                  let group = downloads.groups(kind: kind).first(where: { $0.id.jellyfinID == id.itemID }) {
-            pendingNavigation = PendingNavigation(section: .downloads, item: group.item, download: DownloadedGroupRef(group))
-        } else {
-            let link = ItemLink(serverId: user.serverId, itemId: id.itemID)
-            openTask = Task {
-                guard session.client === client else { return }
-                await open(link)
-            }
-        }
+        guard let url = ItemLink(
+            serverId: user.serverId, itemId: id.itemID, startPlayback: id.kind == .song
+        ).url else { return false }
+        handle(url)
         return true
     }
     #endif
 
-    /// Called by the stack that pushed ``pendingNavigation``.
+    /// Called by the shell once it has switched tab and pushed
+    /// ``pendingNavigation`` onto that tab's navigator.
     func completePendingNavigation() {
         pendingNavigation = nil
     }
@@ -122,6 +124,25 @@ final class LinkRouter {
         guard user.serverId == link.serverId else {
             errorMessage = "This link is for a different server than the one you're signed in to."
             return
+        }
+
+        // What is on disk opens from disk, with no server round trip: a
+        // downloaded song plays its saved file, a downloaded collection opens
+        // its offline detail. This is also what keeps a Spotlight result
+        // working offline, now that results open as ordinary links. An item
+        // that is not downloaded falls through to the server, as a shared
+        // link always has.
+        if session.canDownload, let downloads {
+            if link.startPlayback, let track = downloads.downloadedTrack(itemID: link.itemId) {
+                playbackRouter.surface.play([track])
+                return
+            }
+            if !link.startPlayback, let group = downloads.downloadedGroup(itemID: link.itemId) {
+                pendingNavigation = PendingNavigation(
+                    section: .downloads, item: group.item, download: DownloadedGroupRef(group)
+                )
+                return
+            }
         }
 
         do {
@@ -158,11 +179,12 @@ final class LinkRouter {
         playbackRouter.surface.play(tracks, shuffled: item.itemType == .musicArtist, source: item)
     }
 
-    /// Stages the item for its section's stack. A song opens its album —
-    /// the stub carries the id the album page loads by, the same way every
-    /// other pushed stub does (see ``BaseItemDto/albumNavigationItem``).
-    /// Also the entry point for in-app navigations (``PlayerView``), which
-    /// pass an item already in hand rather than a link to resolve.
+    /// Stages the item for the shell to push onto its section's tab. A song
+    /// opens its album — the stub carries the id the album page loads by, the
+    /// same way every other pushed stub does (see
+    /// ``BaseItemDto/albumNavigationItem``). Also the entry point for in-app
+    /// navigations (``PlayerView``), which pass an item already in hand rather
+    /// than a link to resolve.
     func navigate(to item: BaseItemDto) {
         switch item.itemType {
         case .audio:

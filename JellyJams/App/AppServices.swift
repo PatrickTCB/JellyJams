@@ -58,8 +58,9 @@ final class AppServices {
         handover = HandoverService(router: playbackRouter)
         handover.configure(player: player, downloads: downloads, preferences: preferences)
         // Links read the session as it stands when one arrives, so the router
-        // holds the store itself rather than a client wired per sign-in.
-        linkRouter = LinkRouter(session: session, playbackRouter: playbackRouter)
+        // holds the store itself rather than a client wired per sign-in; the
+        // downloads let a link to a saved item open it with no server.
+        linkRouter = LinkRouter(session: session, playbackRouter: playbackRouter, downloads: downloads)
         updates = JellyfinUpdates(
             session: session, cache: libraryCache, favourites: favourites,
             playlists: playlistStore, downloads: downloads, handover: handover

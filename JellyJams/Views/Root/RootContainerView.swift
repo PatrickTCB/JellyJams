@@ -44,7 +44,7 @@ struct RootContainerView: View {
         }
         #if os(iOS)
         .onContinueUserActivity(CSSearchableItemActionType) { activity in
-            linkRouter.handleSpotlight(activity, downloads: downloads)
+            linkRouter.handleSpotlight(activity)
         }
         #endif
         .alert("Browsing Only", isPresented: Bindable(session).isShowingBrowseOnlyNotice) {

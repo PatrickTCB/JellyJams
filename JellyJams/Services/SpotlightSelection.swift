@@ -7,6 +7,9 @@ struct SpotlightSelection: Sendable {
     typealias Favourites = [SpotlightItem.Kind: [SpotlightItem]]
 
     let account: String
+    /// The signed-in server, so every result can carry the `jellyjams://`
+    /// link that opens it.
+    let serverId: String
     let favourites: Favourites
     let removals: Set<String>
     private let pins: [PinnedItemsStore.Entry]
@@ -16,8 +19,9 @@ struct SpotlightSelection: Sendable {
     private let artworkDirectory: URL?
 
     @MainActor
-    init(account: String, downloads: DownloadStore?, pins: [PinnedItemsStore.Entry], favourites: Favourites, removals: Set<String>) {
+    init(account: String, serverId: String, downloads: DownloadStore?, pins: [PinnedItemsStore.Entry], favourites: Favourites, removals: Set<String>) {
         self.account = account
+        self.serverId = serverId
         self.favourites = favourites
         self.removals = removals
         self.pins = pins
@@ -68,6 +72,14 @@ struct SpotlightSelection: Sendable {
         let savedPlaylists = DownloadStore.downloadedPlaylists(playlists, entries: entries)
         for groups in [albums, artists, savedPlaylists] {
             for group in groups { addDownload(group.item, artworkKeys: group.artworkKeys) }
+        }
+        // Every result opens as its `jellyjams://` link, so a tap takes the
+        // same path as a shared link; a song asks for playback, having no
+        // detail page of its own.
+        for id in result.keys {
+            result[id]?.contentURL = ItemLink(
+                serverId: serverId, itemId: id.itemID, startPlayback: id.kind == .song
+            ).url
         }
         return result
     }
