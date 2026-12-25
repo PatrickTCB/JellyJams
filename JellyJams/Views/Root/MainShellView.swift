@@ -33,11 +33,15 @@ struct MainShellView: View {
     #if !os(tvOS)
     @Environment(DownloadStore.self) private var downloads
     @State private var showingInspector = false
-    @State private var requestedPanel: PlaybackPanel?
     /// On iOS at compact width, panels present as sheets rather than an
     /// inspector. The mini player raises the sheet through this state.
     @State private var compactPanel: PlaybackPanel?
     @SceneStorage("playbackInspectorPanel") private var inspectorPanel: PlaybackPanel = .queue
+    /// Tracks the navigator the player was pushed onto, and the path count
+    /// before the push, so a system back-swipe that already popped the player
+    /// doesn't cause a double-pop when `isShowingPlayer` resets.
+    @State private var playerRouteNavigator: LibraryNavigator?
+    @State private var pathCountBeforePlayer = 0
     #endif
     @Environment(PreferencesStore.self) private var preferences
     #if os(iOS)
@@ -80,6 +84,16 @@ struct MainShellView: View {
 
     var body: some View {
         playbackHost
+            #if !os(tvOS)
+            // Set at the body level rather than inside `playbackHost` so the
+            // values survive `playbackHost` restructuring when the size class
+            // changes — the mini player deep inside the dock modifiers must
+            // keep seeing them across a resize.
+            .environment(\.playbackInspectorPresented, usesPlaybackInspector
+                ? (session.isBrowseOnly ? .constant(false) : $showingInspector)
+                : nil)
+            .environment(\.playbackInspectorPanel, usesPlaybackInspector ? $inspectorPanel : nil)
+            #endif
             // Hosted here rather than by the toolbar button that raises it,
             // for the settings sheet's own reason: a sheet owned by a
             // toolbar item dies with the tab bar teardown on iOS.
@@ -123,6 +137,20 @@ struct MainShellView: View {
             // content; drop the back stacks with it, as the stack-owned
             // navigators used to be destroyed too.
             .onChange(of: usesLibraryHub) { _, _ in navigators.reset() }
+            // A foldable device (or a Plus/Max phone rotating) can swap the
+            // horizontal size class mid-session. The player and inspector
+            // present differently at compact vs regular width, so tear down
+            // whatever is up rather than leaving an unreachable presentation.
+            .onChange(of: usesPlaybackInspector) { wasUsing, isUsing in
+                dismissForSizeClassChange(leavingInspectorMode: wasUsing && !isUsing)
+            }
+            #endif
+            #if !os(tvOS)
+            // On inspector platforms the player is pushed onto the current
+            // tab's navigation stack rather than presented as a sheet.
+            .onChange(of: playerPresentation.isShowingPlayer) { _, isShowing in
+                syncPlayerRoute(isShowing: isShowing)
+            }
             #endif
             #if os(tvOS)
             // A playback session starting from nothing opens the player —
@@ -178,10 +206,12 @@ struct MainShellView: View {
                     PlaybackInspector(selection: $inspectorPanel)
                         .inspectorColumnWidth(min: 280, ideal: 340, max: 480)
                 }
-                .environment(\.playbackInspectorPresented, inspector)
-                .sheet(isPresented: Bindable(playerPresentation).isShowingPlayer, onDismiss: showRequestedPanel) {
-                    PlayerView(requestedPanel: $requestedPanel)
-                }
+                // The player is pushed onto the current tab's navigation
+                // stack (see the isShowingPlayer handler in `body`), so the
+                // inspector overlays it from this shell level rather than
+                // being trapped behind a sheet. The inspector environment
+                // values are set at the `body` level so they survive this
+                // branch restructuring on a size-class change.
                 .playbackProblemAlert(isActive: !playerPresentation.isShowingPlayer)
         } else {
             // Compact iOS: panels are sheets. The player presents its own
@@ -201,14 +231,51 @@ struct MainShellView: View {
     }
 
     #if !os(tvOS)
-    /// On inspector platforms, wait until Now Playing has finished
-    /// dismissing before presenting the requested panel.
-    private func showRequestedPanel() {
-        guard let panel = requestedPanel else { return }
-        requestedPanel = nil
-        guard !session.isBrowseOnly else { return }
-        inspectorPanel = panel
-        showingInspector = true
+    /// Pushes or pops the player route on the current tab's navigation stack
+    /// as `isShowingPlayer` changes. On inspector platforms the player is a
+    /// pushed view, not a sheet; compact iOS keeps the sheet hosted in
+    /// ``playbackHost`` and never reaches this.
+    private func syncPlayerRoute(isShowing: Bool) {
+        guard usesPlaybackInspector else { return }
+        if isShowing {
+            guard playerRouteNavigator == nil else { return }
+            let navigator = navigators.navigator(for: tabHosting(selection))
+            pathCountBeforePlayer = navigator.path.count
+            navigator.path.append(PlayerRoute())
+            playerRouteNavigator = navigator
+        } else if let navigator = playerRouteNavigator {
+            // Only pop if the player is still on the stack — a system back
+            // swipe pops it first, and `onDisappear` resets the flag.
+            if navigator.path.count > pathCountBeforePlayer {
+                navigator.path.removeLast()
+            }
+            playerRouteNavigator = nil
+        }
+    }
+    #endif
+
+    #if os(iOS)
+    /// Tears down the player and inspector when the horizontal size class
+    /// swaps between compact and regular. The pushed-player route belongs to
+    /// the old class's presentation, so pop it explicitly rather than
+    /// waiting for `syncPlayerRoute` — which now guards on the new class.
+    ///
+    /// The inspector is only closed when *leaving* regular width; entering
+    /// regular width from compact has no inspector to dismiss, and tearing
+    /// down state on that transition used to leave the mini player's
+    /// inspector toggle unreachable.
+    private func dismissForSizeClassChange(leavingInspectorMode: Bool) {
+        if let navigator = playerRouteNavigator {
+            if navigator.path.count > pathCountBeforePlayer {
+                navigator.path.removeLast()
+            }
+            playerRouteNavigator = nil
+        }
+        playerPresentation.isShowingPlayer = false
+        compactPanel = nil
+        if leavingInspectorMode {
+            showingInspector = false
+        }
     }
     #endif
 
@@ -269,7 +336,12 @@ struct MainShellView: View {
         #else
         VStack(spacing: 0) {
             sidebarLayout()
-            if !session.isBrowseOnly { NowPlayingBar() }
+            // On macOS the player is pushed onto the tab's navigation stack,
+            // so the mini player hides while it's up — it would otherwise
+            // float above the pushed player.
+            if !session.isBrowseOnly && !playerPresentation.isShowingPlayer {
+                NowPlayingBar()
+            }
         }
         #if os(macOS)
         .frame(minWidth: Self.minimumWidth)

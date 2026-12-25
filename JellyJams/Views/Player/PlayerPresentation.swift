@@ -1,5 +1,10 @@
 import SwiftUI
 
+/// Marker pushed onto a tab's navigation path to show the player as a normal
+/// pushed view rather than a sheet. Used on macOS and iOS at regular width,
+/// where the inspector can then overlay the player from the shell level.
+struct PlayerRoute: Hashable {}
+
 /// Whether the full-screen player is showing.
 ///
 /// This lives outside the view tree because ``NowPlayingBar`` is hosted by the

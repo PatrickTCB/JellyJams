@@ -79,6 +79,21 @@ extension View {
             DownloadedGroupDestination(ref: ref)
                 .environment(navigator)
         }
+        #if !os(tvOS)
+        // On macOS and iOS at regular width the player is pushed onto the
+        // stack like any other detail view, so the shell's inspector can
+        // overlay it. Compact iOS and tvOS present the player as a sheet or
+        // full-screen cover instead and never append this route.
+        .navigationDestination(for: PlayerRoute.self) { _ in
+            PlayerView(onNavigateDismiss: {
+                // Pop the player route; the shell resets isShowingPlayer.
+                if navigator.path.count > 0 {
+                    navigator.path.removeLast()
+                }
+            })
+            .environment(navigator)
+        }
+        #endif
     }
 }
 

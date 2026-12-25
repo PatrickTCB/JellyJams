@@ -14,7 +14,12 @@ struct PlayerView: View {
     @Environment(HandoverService.self) private var handover
     @Environment(DownloadStore.self) private var downloads
     @Environment(LinkRouter.self) private var linkRouter
+    @Environment(PlayerPresentation.self) private var playerPresentation
     @Environment(\.dismiss) private var dismiss
+    #if !os(tvOS)
+    @Environment(\.playbackInspectorPresented) private var inspectorPresented
+    @Environment(\.playbackInspectorPanel) private var inspectorPanel
+    #endif
 
     /// The playback being rendered: this device's own, or the remote session
     /// being monitored. The clock comes from the same surface, so the
@@ -27,10 +32,10 @@ struct PlayerView: View {
     /// The panel presented as a sheet directly from the player — tvOS, and
     /// iOS at compact width where there is no inspector.
     @State private var sheetPanel: PlaybackPanel?
-    /// On platforms with an inspector (macOS, iOS at regular width), the
-    /// shell passes a binding here: the player writes the request and
-    /// dismisses, and the shell opens the inspector once the player closes.
-    var requestedPanel: Binding<PlaybackPanel?>?
+    /// Set when the player is pushed onto a navigation stack (macOS, iOS at
+    /// regular width): pops the player route. Nil when presented as a sheet
+    /// or full-screen cover (compact iOS, tvOS).
+    var onNavigateDismiss: (() -> Void)?
     #if os(tvOS)
     /// Whether the scrubber row holds the remote's focus, so it can show a
     /// highlight and so leaving the row mid-scrub commits the pending seek.
@@ -40,10 +45,13 @@ struct PlayerView: View {
     private static let remoteSeekStep: Double = 10
     #endif
 
-    /// The panel request currently in flight, whichever presentation it uses.
-    private var activePanel: PlaybackPanel? {
-        requestedPanel?.wrappedValue ?? sheetPanel
-    }
+    /// The panel presented as a sheet from the player, if any. Inspector
+    /// panels are hosted by the shell and don't cover the player.
+    private var activePanel: PlaybackPanel? { sheetPanel }
+
+    /// Whether the player is pushed onto a navigation stack rather than
+    /// presented as a sheet or cover.
+    private var isPushed: Bool { onNavigateDismiss != nil }
 
     var body: some View {
         playerContent
@@ -55,15 +63,39 @@ struct PlayerView: View {
                 panel.content(inInspector: false).playbackProblemAlert()
             }
             #endif
+            .onDisappear {
+                // A system back swipe pops a pushed player without going
+                // through our own dismiss action; sync the presentation flag.
+                if isPushed {
+                    playerPresentation.isShowingPlayer = false
+                }
+            }
+    }
+
+    /// Dismisses the player: pops the navigation route when pushed, or
+    /// dismisses the sheet/cover otherwise.
+    private func dismissPlayer() {
+        if let onNavigateDismiss {
+            onNavigateDismiss()
+            playerPresentation.isShowingPlayer = false
+        } else {
+            dismiss()
+        }
     }
 
     private func show(_ panel: PlaybackPanel) {
-        if let requestedPanel {
-            requestedPanel.wrappedValue = panel
-            dismiss()
+        #if os(tvOS)
+        sheetPanel = panel
+        #else
+        if let inspectorPresented, let inspectorPanel {
+            // Inspector flow: open the inspector alongside the pushed player.
+            inspectorPanel.wrappedValue = panel
+            inspectorPresented.wrappedValue = true
         } else {
+            // Sheet flow (compact iOS): present the panel from the player.
             sheetPanel = panel
         }
+        #endif
     }
 
     private var playerContent: some View {
@@ -179,14 +211,17 @@ struct PlayerView: View {
     /// dismisses the player so the page is what's left on screen.
     private func open(_ item: BaseItemDto) {
         linkRouter.navigate(to: item)
-        dismiss()
+        dismissPlayer()
     }
 
     private var handle: some View {
         HStack {
-            Button { dismiss() } label: {
-                Image(systemName: "chevron.down").font(.headline)
-            }.buttonStyle(.glassProminent)
+            if !isPushed {
+                Button { dismissPlayer() } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.headline)
+                }.buttonStyle(.glassProminent)
+            }
             Spacer()
             if let item = surface.currentItem {
                 // The same submenu the song's context menu offers — the song,
@@ -427,7 +462,7 @@ struct PlayerView: View {
                 .labelStyle(.iconOnly)
                 .buttonStyle(.plain)
                 .disabled(!(surface.currentItem?.supportsLyrics ?? false))
-                .sensoryFeedback(trigger: activePanel) { _, panel in
+                .sensoryFeedback(trigger: sheetPanel) { _, panel in
                     panel == .lyrics ? .selection : nil
                 }
 
