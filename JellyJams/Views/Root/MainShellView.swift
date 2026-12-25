@@ -34,6 +34,9 @@ struct MainShellView: View {
     @Environment(DownloadStore.self) private var downloads
     @State private var showingInspector = false
     @State private var requestedPanel: PlaybackPanel?
+    /// On iOS at compact width, panels present as sheets rather than an
+    /// inspector. The mini player raises the sheet through this state.
+    @State private var compactPanel: PlaybackPanel?
     @SceneStorage("playbackInspectorPanel") private var inspectorPanel: PlaybackPanel = .queue
     #endif
     @Environment(PreferencesStore.self) private var preferences
@@ -146,41 +149,60 @@ struct MainShellView: View {
             #endif
     }
 
+    #if !os(tvOS)
+    /// Whether panels present in an inspector column rather than as sheets.
+    /// macOS always has room for the column; iOS only at regular width.
+    private var usesPlaybackInspector: Bool {
+        #if os(iOS)
+        horizontalSizeClass == .regular
+        #else
+        true
+        #endif
+    }
+    #endif
+
     /// Keep one inspector above all the tabs and their navigation stacks.
     /// SwiftUI restores the column; the scene remembers which panel it held.
-    private var playbackHost: some View {
+    @ViewBuilder private var playbackHost: some View {
         let shell = settingsHost.safeAreaInset(edge: .top, spacing: 0) { serverStatus }
         #if os(tvOS)
         // The remote's Menu button dismisses the full-screen player.
-        return shell
+        shell
             .fullScreenCover(isPresented: Bindable(playerPresentation).isShowingPlayer) { PlayerView() }
             .playbackProblemAlert(isActive: !playerPresentation.isShowingPlayer)
         #else
-        let inspector: Binding<Bool> = session.isBrowseOnly ? .constant(false) : $showingInspector
-        #if os(iOS)
-        let inspectorSheet = horizontalSizeClass == .compact && inspector.wrappedValue
-        #else
-        let inspectorSheet = false
-        #endif
-        return shell
-            .inspector(isPresented: inspector) {
-                PlaybackInspector(selection: $inspectorPanel)
-                    .inspectorColumnWidth(min: 280, ideal: 340, max: 480)
-                    #if os(iOS)
-                    .playbackProblemAlert(isActive: inspectorSheet && !playerPresentation.isShowingPlayer)
-                    #endif
-            }
-            .environment(\.playbackInspectorPresented, inspector)
-            .sheet(isPresented: Bindable(playerPresentation).isShowingPlayer, onDismiss: showRequestedPanel) {
-                PlayerView(requestedPanel: $requestedPanel)
-            }
-            .playbackProblemAlert(isActive: !playerPresentation.isShowingPlayer && !inspectorSheet)
+        if usesPlaybackInspector {
+            let inspector: Binding<Bool> = session.isBrowseOnly ? .constant(false) : $showingInspector
+            shell
+                .inspector(isPresented: inspector) {
+                    PlaybackInspector(selection: $inspectorPanel)
+                        .inspectorColumnWidth(min: 280, ideal: 340, max: 480)
+                }
+                .environment(\.playbackInspectorPresented, inspector)
+                .sheet(isPresented: Bindable(playerPresentation).isShowingPlayer, onDismiss: showRequestedPanel) {
+                    PlayerView(requestedPanel: $requestedPanel)
+                }
+                .playbackProblemAlert(isActive: !playerPresentation.isShowingPlayer)
+        } else {
+            // Compact iOS: panels are sheets. The player presents its own
+            // from within; the mini player raises one through compactPanel.
+            shell
+                .sheet(item: $compactPanel) { panel in
+                    panel.content(inInspector: false)
+                        .playbackProblemAlert(isActive: !playerPresentation.isShowingPlayer)
+                }
+                .environment(\.playbackPanelSheet, $compactPanel)
+                .sheet(isPresented: Bindable(playerPresentation).isShowingPlayer) {
+                    PlayerView()
+                }
+                .playbackProblemAlert(isActive: !playerPresentation.isShowingPlayer)
+        }
         #endif
     }
 
     #if !os(tvOS)
-    /// In compact windows the inspector is itself a sheet, so wait until
-    /// Now Playing has finished dismissing before presenting it.
+    /// On inspector platforms, wait until Now Playing has finished
+    /// dismissing before presenting the requested panel.
     private func showRequestedPanel() {
         guard let panel = requestedPanel else { return }
         requestedPanel = nil

@@ -24,34 +24,46 @@ struct PlayerView: View {
 
     @State private var isScrubbing = false
     @State private var scrubTime: Double = 0
+    /// The panel presented as a sheet directly from the player — tvOS, and
+    /// iOS at compact width where there is no inspector.
+    @State private var sheetPanel: PlaybackPanel?
+    /// On platforms with an inspector (macOS, iOS at regular width), the
+    /// shell passes a binding here: the player writes the request and
+    /// dismisses, and the shell opens the inspector once the player closes.
+    var requestedPanel: Binding<PlaybackPanel?>?
     #if os(tvOS)
-    @State private var requestedPanel: PlaybackPanel?
     /// Whether the scrubber row holds the remote's focus, so it can show a
     /// highlight and so leaving the row mid-scrub commits the pending seek.
     @FocusState private var isScrubberFocused: Bool
     /// How far each left/right press moves the playhead while the scrubber
     /// holds focus.
     private static let remoteSeekStep: Double = 10
-    #else
-    /// The library opens this inspector panel once Now Playing has closed.
-    @Binding var requestedPanel: PlaybackPanel?
     #endif
+
+    /// The panel request currently in flight, whichever presentation it uses.
+    private var activePanel: PlaybackPanel? {
+        requestedPanel?.wrappedValue ?? sheetPanel
+    }
 
     var body: some View {
         playerContent
-            .playbackProblemAlert(isActive: requestedPanel == nil)
-            #if os(tvOS)
-            .sheet(item: $requestedPanel) { panel in
+            .playbackProblemAlert(isActive: activePanel == nil)
+            #if !os(macOS)
+            // On macOS the inspector flow always handles panel requests, so
+            // sheetPanel never fires there.
+            .sheet(item: $sheetPanel) { panel in
                 panel.content(inInspector: false).playbackProblemAlert()
             }
             #endif
     }
 
     private func show(_ panel: PlaybackPanel) {
-        requestedPanel = panel
-        #if !os(tvOS)
-        dismiss()
-        #endif
+        if let requestedPanel {
+            requestedPanel.wrappedValue = panel
+            dismiss()
+        } else {
+            sheetPanel = panel
+        }
     }
 
     private var playerContent: some View {
@@ -415,7 +427,7 @@ struct PlayerView: View {
                 .labelStyle(.iconOnly)
                 .buttonStyle(.plain)
                 .disabled(!(surface.currentItem?.supportsLyrics ?? false))
-                .sensoryFeedback(trigger: requestedPanel) { _, panel in
+                .sensoryFeedback(trigger: activePanel) { _, panel in
                     panel == .lyrics ? .selection : nil
                 }
 

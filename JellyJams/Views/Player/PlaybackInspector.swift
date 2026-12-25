@@ -21,6 +21,9 @@ extension EnvironmentValues {
     /// The mini player can toggle its window's inspector even when the tab
     /// bar accessory is recreated.
     @Entry var playbackInspectorPresented: Binding<Bool>?
+    /// On compact iOS, where panels present as sheets rather than an
+    /// inspector, the mini player raises the sheet through this binding.
+    @Entry var playbackPanelSheet: Binding<PlaybackPanel?>?
 }
 
 struct PlaybackInspector: View {

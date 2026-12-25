@@ -31,6 +31,7 @@ struct NowPlayingBar: View {
     @Environment(DownloadStore.self) private var downloads
     #if !os(tvOS)
     @Environment(\.playbackInspectorPresented) private var inspectorPresented
+    @Environment(\.playbackPanelSheet) private var panelSheet
     #endif
 
     /// The playback being shown: this device's own, or the remote session
@@ -96,16 +97,18 @@ struct NowPlayingBar: View {
 
                     transportButtons
 
-                    if !isInline, let inspectorPresented {
-                        Toggle(isOn: inspectorPresented) {
-                            Label("Queue and Lyrics", systemImage: "sidebar.trailing")
-                                .labelStyle(.iconOnly)
-                                .font(.title3)
-                                .frame(width: 36, height: 36)
+                    if !isInline {
+                        if let inspectorPresented {
+                            Toggle(isOn: inspectorPresented) {
+                                Label("Queue and Lyrics", systemImage: "sidebar.trailing")
+                                    .labelStyle(.iconOnly)
+                                    .font(.title3)
+                                    .frame(width: 36, height: 36)
+                            }
+                            .toggleStyle(.button)
+                            .buttonStyle(.borderless)
+                            .help(inspectorPresented.wrappedValue ? "Hide Queue and Lyrics" : "Show Queue and Lyrics")
                         }
-                        .toggleStyle(.button)
-                        .buttonStyle(.borderless)
-                        .help(inspectorPresented.wrappedValue ? "Hide Queue and Lyrics" : "Show Queue and Lyrics")
                     }
                 }
                 .padding(.horizontal, 12)
