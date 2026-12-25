@@ -1,5 +1,9 @@
 # Agents Guide
 
+## Personal overrides
+
+Always read `AGENTS.local.md` first for machine-specific notes that should always take priority over anything written here.
+
 ## Summany
 
 This is a SwiftUI app for Jellyfin music playback on iOS, macOS, and tvOS.

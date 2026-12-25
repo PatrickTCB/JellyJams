@@ -4,6 +4,7 @@ debug-screenshots/*.png
 Jelly*Jams*.zip
 Jelly Jams.app
 appcast.xml
+AGENTS.local.md
 .qwen/
 !Downloads/
 # macOS
