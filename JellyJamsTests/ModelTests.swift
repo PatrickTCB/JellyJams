@@ -428,6 +428,27 @@ final class LocalSortTests: XCTestCase {
         )
     }
 
+    /// The album-only track ordering behind artist and genre queues: albums
+    /// stay whole and in track order whatever the artist, and numbers
+    /// compare numerically, so track 10 sorts after track 2.
+    func testAlbumTrackOrderKeepsAlbumsWholeAndSortsNumbersNumerically() {
+        let tracks = [
+            track("Track Ten", album: "Album A", artist: "Artist", disc: 1, index: 10),
+            track("Track Two", album: "Album A", artist: "Artist", disc: 1, index: 2),
+            track("Disc Two Opener", album: "Album A", artist: "Artist", disc: 2, index: 1),
+            track("Album B Opener", album: "Album B", artist: "Bee", disc: 1, index: 1),
+        ]
+
+        XCTAssertEqual(
+            tracks.sorted(by: .albumTrackOrder, order: .ascending).map(\.displayName),
+            ["Track Two", "Track Ten", "Disc Two Opener", "Album B Opener"]
+        )
+        XCTAssertEqual(
+            tracks.sorted(by: .albumTrackOrder, order: .descending).map(\.displayName),
+            ["Album B Opener", "Disc Two Opener", "Track Ten", "Track Two"]
+        )
+    }
+
     func testRandomKeepsTheSameOrderAcrossSorts() {
         let tracks = (0..<20).map { track("Song \($0)") }
         let once = tracks.sorted(by: .random, order: .ascending)

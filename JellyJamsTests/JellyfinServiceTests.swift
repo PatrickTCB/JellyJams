@@ -311,6 +311,9 @@ final class JellyfinServiceTests: XCTestCase {
         XCTAssertEqual(request.values(for: "sortBy"), ["ParentIndexNumber", "IndexNumber", "SortName"])
     }
 
+    /// Artist queues group tracks by album, so the request must carry each
+    /// album's disc/track order — sorting by album alone would play every
+    /// album's tracks in name order.
     func testTracksForArtistRequestsAudioByArtistIdentifier() async throws {
         let recorder = RequestRecorder()
         URLProtocolStub.handler = { request in
@@ -324,6 +327,7 @@ final class JellyfinServiceTests: XCTestCase {
         XCTAssertEqual(request.path, "/jellyfin/Items")
         XCTAssertEqual(request.values(for: "artistIds"), ["artist-id"])
         XCTAssertEqual(request.values(for: "includeItemTypes"), ["Audio"])
+        XCTAssertEqual(request.values(for: "sortBy"), ["Album", "ParentIndexNumber", "IndexNumber", "SortName"])
         XCTAssertNil(request.value(for: "parentId"))
     }
 
@@ -562,6 +566,7 @@ final class JellyfinServiceTests: XCTestCase {
             let request = try XCTUnwrap(recorder.all.first)
             XCTAssertEqual(request.values(for: "genreIds"), ["genre-id"], "\(type)")
             XCTAssertEqual(request.values(for: "includeItemTypes"), ["Audio"], "\(type)")
+            XCTAssertEqual(request.values(for: "sortBy"), ["Album", "ParentIndexNumber", "IndexNumber", "SortName"], "\(type)")
             XCTAssertNil(request.value(for: "parentId"), "\(type) is a filter, not a parent")
         }
     }

@@ -9,6 +9,10 @@ enum SortBy: String, Codable, Sendable, CaseIterable, Identifiable {
     /// track order. Offered by the Downloads songs list only; the
     /// server-backed Library lists don't include it.
     case albumArtistTrackOrder = "AlbumArtist,Album,ParentIndexNumber,IndexNumber,SortName"
+    /// Album ordering that keeps each album's tracks in disc/track order
+    /// rather than name order. Backs artist and genre queue resolution;
+    /// not shown in sort menus.
+    case albumTrackOrder = "Album,ParentIndexNumber,IndexNumber,SortName"
     case album = "Album,SortName"
     case artist = "Artist,SortName"
     case dateCreated = "DateCreated,SortName"
@@ -31,6 +35,7 @@ enum SortBy: String, Codable, Sendable, CaseIterable, Identifiable {
         case .sortName: [.sortName]
         case .albumArtist: [.albumArtist, .premiereDate, .sortName]
         case .albumArtistTrackOrder: [.albumArtist, .album, .parentIndexNumber, .indexNumber, .sortName]
+        case .albumTrackOrder: [.album, .parentIndexNumber, .indexNumber, .sortName]
         case .album: [.album, .sortName]
         case .artist: [.artist, .sortName]
         case .dateCreated: [.dateCreated, .sortName]
@@ -50,6 +55,7 @@ enum SortBy: String, Codable, Sendable, CaseIterable, Identifiable {
         case .sortName: return "Name"
         case .albumArtist: return "Album Artist"
         case .albumArtistTrackOrder: return "Album Artist (Track Order)"
+        case .albumTrackOrder: return "Album (Track Order)"
         case .album: return "Album"
         case .artist: return "Artist"
         case .dateCreated: return "Date Added"

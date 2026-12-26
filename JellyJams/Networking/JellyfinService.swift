@@ -502,7 +502,7 @@ final class JellyfinService: Sendable {
             return try await getItems(
                 includeItemTypes: [.audio],
                 recursive: true,
-                sortBy: .album,
+                sortBy: .albumTrackOrder,
                 sortOrder: .ascending,
                 artistIds: [itemId],
                 limit: Self.maxCollectionTracks
@@ -514,7 +514,7 @@ final class JellyfinService: Sendable {
             return try await getItems(
                 includeItemTypes: [.audio],
                 recursive: true,
-                sortBy: .album,
+                sortBy: .albumTrackOrder,
                 sortOrder: .ascending,
                 genreIds: [itemId],
                 limit: Self.maxCollectionTracks

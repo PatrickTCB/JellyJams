@@ -885,6 +885,12 @@ extension Array where Element == BaseItemDto {
             return compare(lhs.albumArtist ?? "", rhs.albumArtist ?? "")
         case .albumArtistTrackOrder:
             return compare(lhs.albumArtistSort, rhs.albumArtistSort)
+        case .albumTrackOrder:
+            // The server's Album,ParentIndexNumber,IndexNumber,SortName:
+            // album by album, each album's tracks in disc/track order.
+            let lhsKey = (lhs.album ?? "", lhs.parentIndexNumber ?? .max, lhs.indexNumber ?? .max)
+            let rhsKey = (rhs.album ?? "", rhs.parentIndexNumber ?? .max, rhs.indexNumber ?? .max)
+            return lhsKey == rhsKey ? tiebreak() : lhsKey < rhsKey
         case .album:
             return compare(lhs.album ?? "", rhs.album ?? "")
         case .dateCreated:
