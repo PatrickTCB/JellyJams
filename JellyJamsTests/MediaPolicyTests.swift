@@ -40,9 +40,29 @@ final class MediaPolicyTests: XCTestCase {
         XCTAssertEqual(requests.all.map(\.path), ["/jellyfin/Items"])
     }
 
-    func testRemoteLimitSelectsALowerBitrateOriginalWithoutTranscoding() throws {
+    /// Jellyfin grants the server permission to transcode audio on request,
+    /// so an explicit `false` is the native-only setting. A missing field
+    /// (accounts saved before policy was recorded) changes nothing.
+    func testTranscodingPermissionIsNativeOnlyWhenFalse() {
+        XCTAssertTrue(UserMediaPolicy(enableAudioPlaybackTranscoding: false).requiresNativePlayback)
+        XCTAssertFalse(UserMediaPolicy(enableAudioPlaybackTranscoding: true).requiresNativePlayback)
+        XCTAssertFalse(UserMediaPolicy().requiresNativePlayback)
+    }
+
+    func testTranscodingAllowedRequestCarriesTheBitrateHint() throws {
         let client = TestFixtures.stubbedClient(policy: .init(
             enableAudioPlaybackTranscoding: true, remoteClientBitrateLimit: 192_000
+        ))
+        let stream = try client.streamURL(itemId: "song", mediaSourceId: "source", bitrateLimit: 192_000)
+        let request = RecordedRequest(URLRequest(url: stream))
+        XCTAssertEqual(request.value(for: "static"), "true")
+        XCTAssertEqual(request.value(for: "audioBitRate"), "192000",
+                       "A user allowed to transcode gets the bitrate cap as an encoding hint")
+    }
+
+    func testRemoteLimitSelectsALowerBitrateOriginalWithoutTranscoding() throws {
+        let client = TestFixtures.stubbedClient(policy: .init(
+            enableAudioPlaybackTranscoding: false, remoteClientBitrateLimit: 192_000
         ))
         let item = BaseItemDto(id: "song", mediaSources: [
             .init(bitrate: 1_200_000, id: "lossless"),
@@ -63,7 +83,7 @@ final class MediaPolicyTests: XCTestCase {
 
     func testOverLimitOriginalNeverStartsWhenOnlyNativePlaybackIsAllowed() {
         let client = TestFixtures.stubbedClient(policy: .init(
-            enableAudioPlaybackTranscoding: true, remoteClientBitrateLimit: 128_000
+            enableAudioPlaybackTranscoding: false, remoteClientBitrateLimit: 128_000
         ))
         let player = makePlayer()
         defer { player.clearQueue() }
@@ -101,7 +121,7 @@ final class MediaPolicyTests: XCTestCase {
         defer { player.clearQueue() }
         player.configure(downloads: downloads)
         player.configure(client: TestFixtures.stubbedClient(policy: .init(
-            enableAudioPlaybackTranscoding: true, remoteClientBitrateLimit: 128_000
+            enableAudioPlaybackTranscoding: false, remoteClientBitrateLimit: 128_000
         )))
         player.play([song])
 

@@ -12,8 +12,9 @@ struct UserMediaPolicy: Codable, Hashable, Sendable {
     var isBrowseOnly: Bool { enableMediaPlayback == false }
     var canDownload: Bool { !isBrowseOnly && enableContentDownloading != false }
 
-    /// An explicit `true` is the native-only setting for this app.
-    var requiresNativePlayback: Bool { enableAudioPlaybackTranscoding == true }
+    /// Jellyfin only transcodes audio on request when this permission is
+    /// granted, so an explicit `false` is the native-only setting.
+    var requiresNativePlayback: Bool { enableAudioPlaybackTranscoding == false }
 
     /// Jellyfin reports bits per second, with zero meaning unlimited.
     var remoteBitrateLimit: Int? {
