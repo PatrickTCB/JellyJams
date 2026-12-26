@@ -90,17 +90,23 @@ final class SiriMediaRequestTests: XCTestCase {
         return activity
     }
 
-    private func makeIntent(search: INMediaSearch?, itemIdentifier: String?) -> INPlayMediaIntent {
+    private func makeIntent(
+        search: INMediaSearch?,
+        itemIdentifier: String?,
+        playShuffled: Bool? = nil,
+        playbackRepeatMode: INPlaybackRepeatMode = .unknown,
+        playbackQueueLocation: INPlaybackQueueLocation = .unknown
+    ) -> INPlayMediaIntent {
         let items = itemIdentifier.map {
             [INMediaItem(identifier: $0, title: "Stand-in", type: .unknown, artwork: nil)]
         }
         return INPlayMediaIntent(
             mediaItems: items,
             mediaContainer: nil,
-            playShuffled: nil,
-            playbackRepeatMode: .unknown,
+            playShuffled: playShuffled,
+            playbackRepeatMode: playbackRepeatMode,
             resumePlayback: nil,
-            playbackQueueLocation: .unknown,
+            playbackQueueLocation: playbackQueueLocation,
             playbackSpeed: nil,
             mediaSearch: search
         )
@@ -158,6 +164,168 @@ final class SiriMediaRequestTests: XCTestCase {
         XCTAssertNil(request.artist)
         XCTAssertNil(request.mediaType)
         XCTAssertNil(request.concreteIdentifier)
+        XCTAssertFalse(request.shuffleRequested)
+        XCTAssertFalse(request.repeatRequested)
+        XCTAssertNil(request.queueLocation)
+    }
+
+    func testShuffleRequestedFromIntent() {
+        let intent = makeIntent(search: nil, itemIdentifier: "item-1", playShuffled: true)
+
+        let request = SiriMediaRequest(intent: intent, userInfo: nil)
+
+        XCTAssertTrue(request.shuffleRequested)
+    }
+
+    func testShuffleNotRequestedWhenPlayShuffledIsNil() {
+        let intent = makeIntent(search: nil, itemIdentifier: "item-1", playShuffled: nil)
+
+        let request = SiriMediaRequest(intent: intent, userInfo: nil)
+
+        XCTAssertFalse(request.shuffleRequested)
+    }
+
+    func testShuffleNotRequestedWhenPlayShuffledIsFalse() {
+        let intent = makeIntent(search: nil, itemIdentifier: "item-1", playShuffled: false)
+
+        let request = SiriMediaRequest(intent: intent, userInfo: nil)
+
+        XCTAssertFalse(request.shuffleRequested)
+    }
+
+    func testRepeatRequestedFromIntentAll() {
+        let intent = makeIntent(search: nil, itemIdentifier: "item-1", playbackRepeatMode: .all)
+
+        let request = SiriMediaRequest(intent: intent, userInfo: nil)
+
+        XCTAssertTrue(request.repeatRequested)
+    }
+
+    func testRepeatRequestedFromIntentOne() {
+        let intent = makeIntent(search: nil, itemIdentifier: "item-1", playbackRepeatMode: .one)
+
+        let request = SiriMediaRequest(intent: intent, userInfo: nil)
+
+        XCTAssertTrue(request.repeatRequested)
+    }
+
+    func testRepeatNotRequestedFromIntentNone() {
+        let intent = makeIntent(search: nil, itemIdentifier: "item-1", playbackRepeatMode: .none)
+
+        let request = SiriMediaRequest(intent: intent, userInfo: nil)
+
+        XCTAssertFalse(request.repeatRequested)
+    }
+
+    func testRepeatNotRequestedFromIntentUnknown() {
+        let intent = makeIntent(search: nil, itemIdentifier: "item-1", playbackRepeatMode: .unknown)
+
+        let request = SiriMediaRequest(intent: intent, userInfo: nil)
+
+        XCTAssertFalse(request.repeatRequested)
+    }
+
+    func testQueueLocationNextFromIntent() {
+        let intent = makeIntent(search: nil, itemIdentifier: "item-1", playbackQueueLocation: .next)
+
+        let request = SiriMediaRequest(intent: intent, userInfo: nil)
+
+        XCTAssertEqual(request.queueLocation, .next)
+    }
+
+    func testQueueLocationLaterMapsToTail() {
+        let intent = makeIntent(search: nil, itemIdentifier: "item-1", playbackQueueLocation: .later)
+
+        let request = SiriMediaRequest(intent: intent, userInfo: nil)
+
+        XCTAssertEqual(request.queueLocation, .tail)
+    }
+
+    func testQueueLocationNowMeansReplaceQueue() {
+        let intent = makeIntent(search: nil, itemIdentifier: "item-1", playbackQueueLocation: .now)
+
+        let request = SiriMediaRequest(intent: intent, userInfo: nil)
+
+        XCTAssertNil(request.queueLocation)
+    }
+
+    func testQueueLocationUnknownMeansReplaceQueue() {
+        let intent = makeIntent(search: nil, itemIdentifier: "item-1", playbackQueueLocation: .unknown)
+
+        let request = SiriMediaRequest(intent: intent, userInfo: nil)
+
+        XCTAssertNil(request.queueLocation)
+    }
+
+    func testUserInfoRoundTripsShuffle() {
+        let intent = makeIntent(search: nil, itemIdentifier: "item-1", playShuffled: true)
+        let activity = makeActivity(userInfo: SiriMediaRequest.userInfo(for: intent))
+
+        let request = SiriMediaRequest(activity: activity)
+
+        XCTAssertTrue(request.shuffleRequested)
+    }
+
+    func testUserInfoRoundTripsRepeat() {
+        let intent = makeIntent(search: nil, itemIdentifier: "item-1", playbackRepeatMode: .all)
+        let activity = makeActivity(userInfo: SiriMediaRequest.userInfo(for: intent))
+
+        let request = SiriMediaRequest(activity: activity)
+
+        XCTAssertTrue(request.repeatRequested)
+    }
+
+    func testUserInfoRoundTripsQueueLocationNext() {
+        let intent = makeIntent(search: nil, itemIdentifier: "item-1", playbackQueueLocation: .next)
+        let activity = makeActivity(userInfo: SiriMediaRequest.userInfo(for: intent))
+
+        let request = SiriMediaRequest(activity: activity)
+
+        XCTAssertEqual(request.queueLocation, .next)
+    }
+
+    func testUserInfoRoundTripsQueueLocationTail() {
+        let intent = makeIntent(search: nil, itemIdentifier: "item-1", playbackQueueLocation: .later)
+        let activity = makeActivity(userInfo: SiriMediaRequest.userInfo(for: intent))
+
+        let request = SiriMediaRequest(activity: activity)
+
+        XCTAssertEqual(request.queueLocation, .tail)
+    }
+
+    func testUserInfoOmitsQueueLocationWhenReplacingQueue() {
+        let intent = makeIntent(search: nil, itemIdentifier: "item-1", playbackQueueLocation: .now)
+        let activity = makeActivity(userInfo: SiriMediaRequest.userInfo(for: intent))
+
+        let request = SiriMediaRequest(activity: activity)
+
+        XCTAssertNil(request.queueLocation)
+    }
+
+    func testIntentPlaybackAttributesWinOverUserInfo() {
+        let intent = makeIntent(
+            search: nil,
+            itemIdentifier: "item-1",
+            playShuffled: true,
+            playbackRepeatMode: .all,
+            playbackQueueLocation: .next
+        )
+        let fallback = makeIntent(
+            search: nil,
+            itemIdentifier: "item-1",
+            playShuffled: false,
+            playbackRepeatMode: .none,
+            playbackQueueLocation: .later
+        )
+
+        let request = SiriMediaRequest(
+            intent: intent,
+            userInfo: SiriMediaRequest.userInfo(for: fallback)
+        )
+
+        XCTAssertTrue(request.shuffleRequested)
+        XCTAssertTrue(request.repeatRequested)
+        XCTAssertEqual(request.queueLocation, .next)
     }
 
     func testAlbumRequestFallsBackToAlbumNameWhenMediaNameIsNil() {

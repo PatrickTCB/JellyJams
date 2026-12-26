@@ -61,9 +61,9 @@ struct SiriCandidate: Sendable, Equatable {
 
 /// Where in the queue a play request's tracks should land, in schema-free
 /// terms. The audio schema's `QueueInsertionLocation` maps onto this at the
-/// iOS edge; the classic-Siri paths always replace the queue (nil).
-enum SiriQueueLocation: Sendable {
-    case next
-    case tail
+/// iOS edge; the classic-Siri paths map `INPlaybackQueueLocation` onto it.
+enum SiriQueueLocation: Int, Sendable {
+    case next = 1
+    case tail = 2
 }
 #endif

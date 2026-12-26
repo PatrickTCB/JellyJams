@@ -56,7 +56,12 @@ final class MediaIntentHandler: NSObject, INPlayMediaIntentHandling {
     static func play(_ request: SiriMediaRequest) async -> SiriRequestOutcome {
         if AppServices.shared.session.isBrowseOnly { return .failure(message(for: .playbackDisabled)) }
         if let identifier = request.concreteIdentifier {
-            return await outcome(of: performHandle(identifier: identifier))
+            return await outcome(of: performHandle(
+                identifier: identifier,
+                shuffleRequested: request.shuffleRequested,
+                repeatRequested: request.repeatRequested,
+                queueLocation: request.queueLocation
+            ))
         }
         switch await resolve(mediaType: request.mediaType, name: request.name, artist: request.artist) {
         case .loginRequired:
@@ -64,7 +69,12 @@ final class MediaIntentHandler: NSObject, INPlayMediaIntentHandling {
         case .noMatch:
             return .failure(Self.message(for: .noMatch(request.name ?? request.artist ?? "")))
         case .items(let candidates):
-            return await outcome(of: performHandle(identifier: candidates.first?.id))
+            return await outcome(of: performHandle(
+                identifier: candidates.first?.id,
+                shuffleRequested: request.shuffleRequested,
+                repeatRequested: request.repeatRequested,
+                queueLocation: request.queueLocation
+            ))
         }
     }
 
@@ -227,15 +237,28 @@ final class MediaIntentHandler: NSObject, INPlayMediaIntentHandling {
         done.call(INPlayMediaIntentResponse(code: .continueInApp, userActivity: activity))
         #else
         let identifier = intent.mediaItems?.first?.identifier
+        let shuffleRequested = intent.playShuffled ?? false
+        let repeatRequested = SiriMediaRequest.repeatRequested(from: intent.playbackRepeatMode) ?? false
+        let queueLocation = SiriMediaRequest.queueLocation(from: intent.playbackQueueLocation)
         Task {
-            let code = await Self.performHandle(identifier: identifier)
+            let code = await Self.performHandle(
+                identifier: identifier,
+                shuffleRequested: shuffleRequested,
+                repeatRequested: repeatRequested,
+                queueLocation: queueLocation
+            )
             done.call(INPlayMediaIntentResponse(code: code, userActivity: nil))
         }
         #endif
     }
 
     @MainActor
-    private static func performHandle(identifier: String?) async -> INPlayMediaIntentResponseCode {
+    private static func performHandle(
+        identifier: String?,
+        shuffleRequested: Bool,
+        repeatRequested: Bool,
+        queueLocation: SiriQueueLocation?
+    ) async -> INPlayMediaIntentResponseCode {
         let services = AppServices.shared
         guard let client = services.session.client else {
             // Launching the app lets the person sign in, which is the only
@@ -248,8 +271,9 @@ final class MediaIntentHandler: NSObject, INPlayMediaIntentHandling {
             let candidate = try await Self.candidate(identifier: identifier, client: client)
             _ = try await SiriPlayback.play(
                 candidate,
-                shuffleRequested: false,
-                queueLocation: nil,
+                shuffleRequested: shuffleRequested,
+                repeatRequested: repeatRequested,
+                queueLocation: queueLocation,
                 player: services.player,
                 client: client
             )
