@@ -45,15 +45,17 @@ Open the inspector from the mini player, or choose **Queue** or **Lyrics** in No
 
 ### Handover & Apple Handoff
 
-Control or move playback across your devices on the local network — even across different Apple IDs, as long as they're signed into the same Jellyfin account. Pick another active device from
-the handover menu to see its live progress and queue, steer its playback remotely, or move the session onto your current device at the exact playhead position. On iOS, iPadOS, and macOS,
-tapping the system Handoff icon also moves the live session over LAN. You can set a custom handover device name in Settings.
+Control or move playback across your devices on the local network — even across different Apple IDs, as long as they're signed into the same Jellyfin account. Pick another active device from the handover menu to see its live progress and queue, steer its playback remotely — play, skip, reorder, remove, or clear its queue — or move the session onto your current device at the exact playhead position. On iOS, iPadOS, and macOS, tapping the system Handoff icon also moves the live session over LAN. 
+
+You can set a custom handover device name in Settings. The default will just be "iPhone", or "iPad", so I recommend doing this.
 
 ### Real Siri integration with or without Apple Intelligence (iOS, iPadOS & tvOS)
 
 Once you give Siri permission to use your Jelly Jams data you can say "Hey Siri, play the song Night is Calling by Dominum using Jelly Jams" and it should work. Once you've asked for music "using Jelly Jams" a few times, you can even drop that part of the request and Siri will know what to do. I can't say how many times that will take, because Apple doesn't let users specify what they want their default music app to be. For me, it took a couple of days but my wife was able to stop saying "using Jelly Jams" after her 3rd request so your mileage may vary here.
 
 You can ask for artists, albums, songs, playlists, or "Favourite Songs" (on iOS, iPadOS and Apple TV).
+
+On iPhone and iPad you can also manage your library by voice: add a song, album, or artist to one of your playlists ("Add this song to my workout playlist"), love or ban what's playing ("Love this song", "I don't like this song", "Ban this song" — a love favourites it on Jellyfin, a ban keeps it out of backend-generated playlists), and ask for an album by its position in an artist's catalogue ("Play the fifth album by Bring Me The Horizon", newest first).
 
 You can also set a default action in Settings for when you say "Hey Siri, play some music using Jelly Jams" — defaulting to Favourite Songs shuffle, or any song, album, artist, or playlist with your chosen shuffle and repeat settings. When connected to the optional Jelly Jams Backend, Siri can also find songs by remembered lyrics ("Play the song that goes…") or generate a queue from a description ("Play music that sounds like…"). A request that matches nothing in your library falls back to your default action instead.
 
@@ -73,6 +75,8 @@ Full CarPlay support with Home (your pinned items), Favourites, Downloads (compl
 
 Download songs, albums, artists, playlists, or genres with cached artwork for fully offline browsing and playback — the app switches to Downloads automatically when your server isn't
 reachable. On iOS, downloads run on a background session so they continue while the app is suspended, with live throughput/progress, disk-usage totals, and a "Complete Albums Only" filter. (Downloads are intentionally omitted on tvOS, where the OS can purge local storage without warning.)
+
+Search works offline too: when your server isn't reachable, Search answers from your downloads — artists, albums, songs, and playlists, with the same no-network promise as the Downloads section. On tvOS, which has no downloads, search stays online and shows a failure notice while the server is away.
 
 ### Spotlight (iOS, iPadOS & macOS)
 
@@ -98,6 +102,10 @@ Right-click on macOS, long-press on iOS, iPadOS, and tvOS — play, shuffle, pla
 ### Swipe actions on iOS
 
 You can swipe songs in basically any list where you see them on iOS to quickly favourite, play next, add to queue, or remove from a playlist.
+
+### Copy, paste, and drag & drop (macOS, iPadOS & iOS)
+
+Songs, albums, artists, and playlists can be dragged or copied from any list, and dropped or pasted into the queue or a playlist's track list — collections expand to their songs when they land, and a dropped song is ready to play without a refetch. Copying an item to another app pastes plain text ("Song by Artist on Album"); only Jelly Jams understands the full item.
 
 ### `jellyjams://` links
 
