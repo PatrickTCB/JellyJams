@@ -2,21 +2,36 @@
 
 ![Logo for Jelly Jams App. A cartoon cassette tape on a pink background](JellyJams/Resources/Assets.xcassets/macOS.appiconset/JellyJam-iOS-Default-128x128@2x.png)
 
-A native **SwiftUI** music client for [Jellyfin](https://jellyfin.org), running on **macOS**, **iPadOS**, **iOS**, and **tvOS** from a single multiplatform app target (plus a companion Siri extension on tvOS).
+A native **SwiftUI** music client for [Jellyfin](https://jellyfin.org), running on **macOS**, **iPadOS**, **iOS**, and **tvOS** from a single multiplatform app target, with Siri integration built in (AppIntents on iOS and iPadOS, in-app SiriKit Media handling on tvOS).
 
 **macOS:** download the latest [release](https://github.com/PatrickTCB/JellyJams/releases) — the app updates itself via [Sparkle](https://sparkle-project.org).
 
-**iOS:** Get it on the App Store. I also aspire to have it on AltStore.
+**iOS:** 
+If you live in one of the places where alternative iOS market places are a thing, you can get Jelly Jams on AltStore (check out their website for details and a list of countries https://altstore.io).
 
-**tvOS:** Get it on the App Store.
+It's also available globally in the App Store.
 
-<a href="https://apps.apple.com/us/app/jelly-jams-music/id6804514014" target="_blank">
-    <img src="./AppStore.png"
-    alt="Get it on AppStore"
+<a href="altstore-pal://source?url=https://patrick.coffey.app/PALSource.json" target="_blank">
+    <img src="./altstore.png"
+    alt="Get it on AltStore"
     height="60"/>
 </a>
 
-Jelly Jams is a fully featured Jellyfin music app on Apple platforms. I try to lean into everything I can get by committing to Apples platforms in a big way. The UI is done in SwiftUI, and for Jellyfin functions I rely entirely on the excellent official SDK [`jellyfin-sdk-swift`](https://github.com/jellyfin/jellyfin-sdk-swift).
+<a href="https://apps.apple.com/us/app/jelly-jams-music/id6804514014" target="_blank">
+    <img src="./AppStore.png"
+    alt="Get it on the AppStore"
+    height="60"/>
+</a>
+
+**tvOS:**
+
+<a href="https://apps.apple.com/us/app/jelly-jams-music/id6804514014" target="_blank">
+    <img src="./AppStore.png"
+    alt="Get it on the AppStore"
+    height="60"/>
+</a>
+
+Jelly Jams is a fully featured Jellyfin music app on Apple platforms. I try to lean into everything I can get by committing to Apple's platforms in a big way. The UI is done in SwiftUI, and for Jellyfin functions I rely entirely on the excellent official SDK [`jellyfin-sdk-swift`](https://github.com/jellyfin/jellyfin-sdk-swift).
 
 There are a couple of features that require my [Jelly Jams Backend](https://github.com/PatrickTCB/JellyJamsBackend), but the app doesn't require anything beyond a Jellyfin server.
 
@@ -36,16 +51,17 @@ tapping the system Handoff icon also moves the live session over LAN. You can se
 
 ### Real Siri integration with or without Apple Intelligence (iOS, iPadOS & tvOS)
 
-Once you give Siri permission to use your Jelly Jams data you can say "Hey Siri, play the song Night is Calling by Dominum using Jelly Jams" and it should work. Once you've asked for music "using Jelly Jams" a few times, you can even drop that part of the request and Siri will know what to do. I can't say how many times that will take, because Apple doesn't let users specify what they want their default music app to be. For me, it took a couple of days but my wife was able to stop saying "using Jelly Jams" after her 3rd request so your mileage my vary here.
+Once you give Siri permission to use your Jelly Jams data you can say "Hey Siri, play the song Night is Calling by Dominum using Jelly Jams" and it should work. Once you've asked for music "using Jelly Jams" a few times, you can even drop that part of the request and Siri will know what to do. I can't say how many times that will take, because Apple doesn't let users specify what they want their default music app to be. For me, it took a couple of days but my wife was able to stop saying "using Jelly Jams" after her 3rd request so your mileage may vary here.
 
 You can ask for artists, albums, songs, playlists, or "Favourite Songs" (on iOS, iPadOS and Apple TV).
 
-You can also set a default action in Settings for when you say "Hey Siri, play some music using Jelly Jams" — defaulting to Favourite Songs shuffle, or any song, album, artist, or playlist
-with your chosen shuffle and repeat settings. When connected to the optional Jelly Jams Backend, Siri can also find songs by remembered lyrics ("Play the song that goes…") or generate a queue from a description ("Play music that sounds like…", or automatically as a fallback when a request doesn't match your library).
+You can also set a default action in Settings for when you say "Hey Siri, play some music using Jelly Jams" — defaulting to Favourite Songs shuffle, or any song, album, artist, or playlist with your chosen shuffle and repeat settings. When connected to the optional Jelly Jams Backend, Siri can also find songs by remembered lyrics ("Play the song that goes…") or generate a queue from a description ("Play music that sounds like…"). A request that matches nothing in your library falls back to your default action instead.
+
+This fallback can also happen when Siri misunderstands a request. This happens frequently, and there's not much I can do about it. 
 
 #### Apple Intelligence / Siri AI
 
-In theory, you have can be more flexible in how you request. Check out [JellyJams/Siri/](JellyJams/Siri/) to see all the [AppIntents](https://developer.apple.com/documentation/appintents) I setup. In iOS 27.3, there's [even more options for Siri integration](https://developer.apple.com/documentation/appintents/siri-ai-developer-preview), but I am in the EU where these features don't exist so it'll take me a little bit to build them. However, I do intend to adopt literally everything I can. So expect Jelly Jams to increasingly expose more features via Siri commands.
+In theory, you can be more flexible in how you request. Check out [JellyJams/Siri/](JellyJams/Siri/) to see all the [AppIntents](https://developer.apple.com/documentation/appintents) I setup. In iOS 27.3, there's [even more options for Siri integration](https://developer.apple.com/documentation/appintents/siri-ai-developer-preview), but I am in the EU where these features don't exist so it'll take me a little bit to build them. However, I do intend to adopt literally everything I can. So expect Jelly Jams to increasingly expose more features via Siri commands.
 
 For now, you can start, stop, skip, control AirPlay output, and get the name of the song currently playing. Those should all work on any device with any kind of Siri. As I adopt fancier Siri integrations, I'll add info here and/or on my website about any limitations that exist.
 
@@ -107,6 +123,7 @@ I'm a huge keyboard shortcut guy. These are on top of normal media key controls 
 | ⌘⇧R | Cycle repeat mode |
 | ⌃⌘I | Show or hide the Queue and Lyrics inspector |
 | ⌘N | New playlist (or new mixtape in Mixtapes) |
+| ⌘F | Search your library (Edit → Find…) |
 | ⌘R | Refresh current view |
 | ⌘, | Open Settings |
 | ⌘? | Open Jelly Jams Help (macOS) |
@@ -125,7 +142,7 @@ I'm a huge keyboard shortcut guy. These are on top of normal media key controls 
 
 ### 1. Generate the Xcode project
 
-`JellyJams.xcodeproj` is generated from `project.yml` and is deliberately **not**k committed, so you must generate it after cloning:
+`JellyJams.xcodeproj` is generated from `project.yml` and is deliberately **not** committed, so you must generate it after cloning:
 
 ```bash
 git clone https://github.com/PatrickTCB/JellyJams.git
