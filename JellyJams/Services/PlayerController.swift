@@ -1130,12 +1130,16 @@ final class PlayerController {
         // fetched for: a play, a clear or a clear-upcoming while the request
         // was in flight means these tracks belong to a listen that is gone.
         let generation = queueGeneration
+        // The listen's identity, sent so the backend can file this extension
+        // under the listen's history. Captured with the generation: a new
+        // listen mid-flight must not answer under the old listen's name.
+        let listeningSession = listenId.uuidString
         isExtendingQueue = true
         playbackLogger.debug("Infinite Queue extending (\(plan == .general ? "alchemy" : "next album"), \(existingIDs.count) sources)")
         Task {
             let tracks: [BaseItemDto]?
             do {
-                tracks = try await extender.tracks(for: plan, existingQueueIDs: existingIDs, client: client)
+                tracks = try await extender.tracks(for: plan, existingQueueIDs: existingIDs, listeningSession: listeningSession, client: client)
             } catch {
                 playbackLogger.error("Infinite Queue could not extend the queue: \(error.localizedDescription, privacy: .public)")
                 tracks = nil

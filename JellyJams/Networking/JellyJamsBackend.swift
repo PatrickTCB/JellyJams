@@ -723,16 +723,22 @@ final class JellyJamsBackend: Sendable {
     /// is playing an album in track order and is about to run off its end.
     ///
     /// The backend works out what comes next itself: the album's artist's
-    /// next release, or an album by a similar artist, or — failing all of
-    /// that — alchemy seeded from the album being listened to. The app only
-    /// names the album the queue currently ends with.
-    func extendQueueByAlbum(userID: String, currentAlbumID: String) async throws -> BackendExtendedQueue {
+    /// next release, or — keyed by the listen's own history — an album close
+    /// to what the listen has covered so far, or — failing all of that —
+    /// alchemy seeded from the album being listened to. The app names the
+    /// album the queue currently ends with, and the listen's identity
+    /// (`listeningSession`: the same id the handover advertisement publishes
+    /// as `sid`), which the backend files the listen's albums under. A listen
+    /// that crosses a relaunch or a device handover keeps one continuous
+    /// history, because the id survives both.
+    func extendQueueByAlbum(userID: String, currentAlbumID: String, listeningSession: String) async throws -> BackendExtendedQueue {
         let data = try await perform(
             .get,
             path: "extend-queue-by-album",
             queryItems: [
                 URLQueryItem(name: "userID", value: userID),
                 URLQueryItem(name: "currentAlbumID", value: currentAlbumID),
+                URLQueryItem(name: "listeningSession", value: listeningSession),
             ]
         )
         return try JSONDecoder().decode(BackendExtendedQueue.self, from: data)

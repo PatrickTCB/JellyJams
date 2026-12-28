@@ -1006,7 +1006,8 @@ final class JellyJamsBackendTests: XCTestCase {
         XCTAssertEqual(answer.count, 2)
     }
 
-    /// The album variant names the album in the query and carries no body.
+    /// The album variant names the album and the listen in the query and
+    /// carries no body.
     func testExtendingByAlbumNamesTheAlbumInTheQuery() async throws {
         let recorder = RequestRecorder()
         URLProtocolStub.handler = { request in
@@ -1016,7 +1017,8 @@ final class JellyJamsBackendTests: XCTestCase {
 
         let answer = try await TestFixtures.stubbedBackend().extendQueueByAlbum(
             userID: "user-id",
-            currentAlbumID: "album-1"
+            currentAlbumID: "album-1",
+            listeningSession: "listen-1"
         )
 
         let request = try XCTUnwrap(recorder.all.first)
@@ -1024,6 +1026,7 @@ final class JellyJamsBackendTests: XCTestCase {
         XCTAssertEqual(request.path, "/extend-queue-by-album")
         XCTAssertEqual(request.value(for: "userID"), "user-id")
         XCTAssertEqual(request.value(for: "currentAlbumID"), "album-1")
+        XCTAssertEqual(request.value(for: "listeningSession"), "listen-1")
         XCTAssertTrue(request.body.isEmpty)
         XCTAssertEqual(answer.newTrackIDs, ["x1", "x2"])
     }

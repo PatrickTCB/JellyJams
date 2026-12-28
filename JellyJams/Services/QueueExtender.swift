@@ -131,9 +131,15 @@ final class QueueExtender {
     /// cannot find are dropped rather than failing the batch: one dead entry
     /// should not cost the whole top-up. An empty answer resolves to nothing
     /// to append, which is a success the caller treats as a no-op.
+    ///
+    /// `listeningSession` is the listen's identity — the same id the handover
+    /// advertisement publishes as `sid`. Only the album plan sends it: the
+    /// backend files the listen's albums under it, so a listen that crosses a
+    /// relaunch or a device handover keeps one continuous history.
     func tracks(
         for plan: QueueExtensionPlan,
         existingQueueIDs: [String],
+        listeningSession: String,
         client: JellyfinService
     ) async throws -> [BaseItemDto] {
         guard let backend = makeBackend(), let userID else {
@@ -142,7 +148,11 @@ final class QueueExtender {
         let answer: BackendExtendedQueue
         switch plan {
         case .album(let albumID):
-            answer = try await backend.extendQueueByAlbum(userID: userID, currentAlbumID: albumID)
+            answer = try await backend.extendQueueByAlbum(
+                userID: userID,
+                currentAlbumID: albumID,
+                listeningSession: listeningSession
+            )
         case .general:
             let sources = Array(existingQueueIDs.suffix(Self.sourceSongLimit))
             answer = try await backend.extendQueue(userID: userID, existingQueue: sources)

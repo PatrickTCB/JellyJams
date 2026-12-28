@@ -726,7 +726,9 @@ final class PlayerQueueTests: XCTestCase {
     }
 
     /// The album path: an in-order album listen about to run off its end
-    /// asks `/extend-queue-by-album` for the album the backend picks next.
+    /// asks `/extend-queue-by-album` for the album the backend picks next,
+    /// naming the listen by its `listenId` — the same id the handover
+    /// advertisement publishes as `sid`.
     func testInfiniteQueueContinuesWithTheNextAlbumDuringAnAlbumListen() async throws {
         let recorder = RequestRecorder()
         stubExtension(newTrackIDs: ["b1", "b2", "b3"], recorder: recorder)
@@ -742,6 +744,7 @@ final class PlayerQueueTests: XCTestCase {
         XCTAssertEqual(request.path, "/extend-queue-by-album")
         XCTAssertEqual(request.value(for: "userID"), "user-id")
         XCTAssertEqual(request.value(for: "currentAlbumID"), "album-a")
+        XCTAssertEqual(request.value(for: "listeningSession"), player.listenId.uuidString)
     }
 
     /// Four or more tracks still to come is not "running short": no request,
