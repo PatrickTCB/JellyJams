@@ -996,6 +996,138 @@ final class LibraryRepositoryTests: XCTestCase {
         XCTAssertEqual(similar.compactMap(\.id), ["album-1", "album-2"])
     }
 
+    /// A backend destination hands the lookup to `/similar`: the engine's
+    /// picks come back as whole items in the order it ranked them — even
+    /// though the Jellyfin server answered the ids query in its own order —
+    /// and Jellyfin's own similar endpoint is never asked.
+    func testSimilarItemsPreferTheBackendWhenADestinationIsHandedOver() async throws {
+        let recorder = RequestRecorder()
+        URLProtocolStub.handler = { [recorder] request in
+            recorder.record(request)
+            let recorded = RecordedRequest(request)
+            if recorded.path == "/similar" {
+                return (try emptyResponse(for: request, statusCode: 200), self.similarPayload(albumIDs: ["album-2", "album-1"]))
+            }
+            if !recorded.values(for: "ids").isEmpty {
+                return (try emptyResponse(for: request, statusCode: 200), itemsPayload([("album-1", "MusicAlbum"), ("album-2", "MusicAlbum")]))
+            }
+            return (try emptyResponse(for: request, statusCode: 200), emptyItemsPayload)
+        }
+
+        let similar = try await TestFixtures.stubbedRepository().similarItems(
+            .albums,
+            to: TestFixtures.item(id: "item-id", type: .musicAlbum),
+            limit: 5,
+            backend: similarDestination
+        )
+
+        XCTAssertEqual(similar.compactMap(\.id), ["album-2", "album-1"], "The backend's ranking leads")
+        let backendRequest = try XCTUnwrap(recorder.all.first { $0.path == "/similar" })
+        XCTAssertEqual(backendRequest.method, "GET")
+        XCTAssertEqual(backendRequest.value(for: "userID"), "user-id")
+        XCTAssertEqual(backendRequest.value(for: "itemID"), "item-id")
+        XCTAssertEqual(backendRequest.value(for: "type"), "album")
+        XCTAssertEqual(backendRequest.value(for: "limit"), "5")
+        XCTAssertTrue(
+            recorder.all.allSatisfy { $0.path != "/jellyfin/Albums/item-id/Similar" },
+            "Jellyfin's own endpoint is only the fallback"
+        )
+    }
+
+    /// The artist kind asks the backend for artists and reads the artist
+    /// list out of the answer.
+    func testSimilarItemsAskTheBackendForTheKindMatchingTheRequest() async throws {
+        let recorder = RequestRecorder()
+        URLProtocolStub.handler = { [recorder] request in
+            recorder.record(request)
+            let recorded = RecordedRequest(request)
+            if recorded.path == "/similar" {
+                return (try emptyResponse(for: request, statusCode: 200), self.similarPayload(artistIDs: ["artist-1"]))
+            }
+            if !recorded.values(for: "ids").isEmpty {
+                return (try emptyResponse(for: request, statusCode: 200), itemsPayload([("artist-1", "MusicArtist")]))
+            }
+            return (try emptyResponse(for: request, statusCode: 200), emptyItemsPayload)
+        }
+
+        let similar = try await TestFixtures.stubbedRepository().similarItems(
+            .artists,
+            to: TestFixtures.item(id: "item-id", type: .musicArtist),
+            limit: 5,
+            backend: similarDestination
+        )
+
+        XCTAssertEqual(similar.compactMap(\.id), ["artist-1"])
+        let backendRequest = try XCTUnwrap(recorder.all.first { $0.path == "/similar" })
+        XCTAssertEqual(backendRequest.value(for: "type"), "artist")
+    }
+
+    /// The backend is a preference, not a gate: a request that fails falls
+    /// back to Jellyfin's own similar endpoint rather than failing the row.
+    func testSimilarItemsFallBackToJellyfinWhenTheBackendFails() async throws {
+        URLProtocolStub.handler = { request in
+            let recorded = RecordedRequest(request)
+            if recorded.path == "/similar" {
+                return (try emptyResponse(for: request, statusCode: 500), Data())
+            }
+            return (try emptyResponse(for: request, statusCode: 200), itemsPayload([("album-1", "MusicAlbum")]))
+        }
+
+        let similar = try await TestFixtures.stubbedRepository().similarItems(
+            .albums,
+            to: TestFixtures.item(id: "item-id", type: .musicAlbum),
+            limit: 5,
+            backend: similarDestination
+        )
+
+        XCTAssertEqual(similar.compactMap(\.id), ["album-1"])
+    }
+
+    /// An empty backend answer — the engine may not have finished its initial
+    /// scan — also falls back, so the row still suggests what Jellyfin knows.
+    func testSimilarItemsFallBackToJellyfinWhenTheBackendAnswersEmpty() async throws {
+        URLProtocolStub.handler = { request in
+            let recorded = RecordedRequest(request)
+            if recorded.path == "/similar" {
+                return (try emptyResponse(for: request, statusCode: 200), self.similarPayload())
+            }
+            return (try emptyResponse(for: request, statusCode: 200), itemsPayload([("album-1", "MusicAlbum")]))
+        }
+
+        let similar = try await TestFixtures.stubbedRepository().similarItems(
+            .albums,
+            to: TestFixtures.item(id: "item-id", type: .musicAlbum),
+            limit: 5,
+            backend: similarDestination
+        )
+
+        XCTAssertEqual(similar.compactMap(\.id), ["album-1"])
+    }
+
+    /// Picks the server no longer knows resolve to nothing, which is not an
+    /// answer worth showing — Jellyfin's own suggestions stand in.
+    func testSimilarItemsFallBackToJellyfinWhenNoPickResolves() async throws {
+        URLProtocolStub.handler = { request in
+            let recorded = RecordedRequest(request)
+            if recorded.path == "/similar" {
+                return (try emptyResponse(for: request, statusCode: 200), self.similarPayload(albumIDs: ["gone-1"]))
+            }
+            if !recorded.values(for: "ids").isEmpty {
+                return (try emptyResponse(for: request, statusCode: 200), emptyItemsPayload)
+            }
+            return (try emptyResponse(for: request, statusCode: 200), itemsPayload([("album-1", "MusicAlbum")]))
+        }
+
+        let similar = try await TestFixtures.stubbedRepository().similarItems(
+            .albums,
+            to: TestFixtures.item(id: "item-id", type: .musicAlbum),
+            limit: 5,
+            backend: similarDestination
+        )
+
+        XCTAssertEqual(similar.compactMap(\.id), ["album-1"])
+    }
+
     // MARK: - Instant mix
 
     func testInstantMixRequestsTheItemsInstantMixEndpointForTheSeed() async throws {
@@ -1221,10 +1353,25 @@ final class LibraryRepositoryTests: XCTestCase {
         BackendDestination(backend: TestFixtures.stubbedBackend(), userID: "user-id")
     }
 
+    /// A backend destination for the similar-items lookup, pointed at the
+    /// stub loader like every other backend test.
+    private var similarDestination: BackendDestination {
+        BackendDestination(backend: TestFixtures.stubbedBackend(), userID: "user-id")
+    }
+
     /// A `/lyric-search` body in the backend's own shape.
     private func lyricSearchPayload(_ ids: [String]) -> Data {
         let encoded = ids.map { "\"\($0)\"" }.joined(separator: ",")
         return Data(#"{"MatchingTrackIDs":[\#(encoded)],"Count":\#(ids.count)}"#.utf8)
+    }
+
+    /// A `/similar` body in the backend's own shape, with the given ids in
+    /// the lists the album and artist kinds read.
+    private func similarPayload(albumIDs: [String] = [], artistIDs: [String] = []) -> Data {
+        let albums = albumIDs.map { "\"\($0)\"" }.joined(separator: ",")
+        let artists = artistIDs.map { "\"\($0)\"" }.joined(separator: ",")
+        let count = albumIDs.count + artistIDs.count
+        return Data(#"{"MatchingTrackIDs":[],"MatchingAlbumIDs":[\#(albums)],"MatchingArtistIDs":[\#(artists)],"Count":\#(count)}"#.utf8)
     }
 
     /// Serves one page of playlists named after the given strings.

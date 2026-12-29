@@ -395,14 +395,38 @@ struct LibraryRepository: Sendable {
         case artists
     }
 
-    /// Music the server considers similar to `item`.
+    /// Music considered similar to `item`, best match first.
     ///
-    /// `limit` is sent to Jellyfin rather than applied to the response: the
-    /// screens showing these ask for exactly as many as they have room to
-    /// display, so nothing is fetched that cannot be shown.
-    func similarItems(_ kind: SimilarKind, to item: BaseItemDto, limit: Int) async throws -> [BaseItemDto] {
+    /// `limit` is sent rather than applied to the response: the screens
+    /// showing these ask for exactly as many as they have room to display,
+    /// so nothing is fetched that cannot be shown.
+    ///
+    /// When a backend `destination` is handed over, the lookup asks its
+    /// `/similar` endpoint first — the similarity engine's picks, with the
+    /// account's bans already filtered out — and resolves the ids through
+    /// the user's own server in the order the engine ranked them. The
+    /// backend is a preference, not a gate: a request that fails, an empty
+    /// answer, and picks the server no longer knows all fall back to
+    /// Jellyfin's own similar endpoints, so the row suggests whatever it
+    /// can rather than nothing.
+    func similarItems(_ kind: SimilarKind, to item: BaseItemDto, limit: Int, backend: BackendDestination? = nil) async throws -> [BaseItemDto] {
         let client = try requireClient()
         guard limit > 0 else { return [] }
+
+        if let backend, let itemID = item.id {
+            let type: BackendSimilarType = kind == .albums ? .album : .artist
+            if let answer = try? await backend.backend.similar(userID: backend.userID, itemID: itemID, type: type, limit: limit) {
+                let ids = kind == .albums ? answer.matchingAlbumIDs : answer.matchingArtistIDs
+                if !ids.isEmpty {
+                    // A resolution failure belongs to the user's own server,
+                    // which the fallback below would ask all the same, so it
+                    // travels onward rather than being swallowed here.
+                    let resolved = try await orderedItems(withIds: ids)
+                    if !resolved.isEmpty { return resolved }
+                }
+            }
+        }
+
         let result: BaseItemDtoQueryResult
         switch kind {
         case .albums:
@@ -411,6 +435,15 @@ struct LibraryRepository: Sendable {
             result = try await client.getSimilarArtists(itemId: item.id, limit: limit)
         }
         return result.items ?? []
+    }
+
+    /// Resolves ids into whole items in the order given — the order the
+    /// backend ranked its picks in, which is the order the tiles show. Ids
+    /// the server no longer knows are dropped rather than failing the batch.
+    private func orderedItems(withIds ids: [String]) async throws -> [BaseItemDto] {
+        let found = try await items(withIds: ids)
+        let byId = Dictionary(found.compactMap { item in item.id.map { ($0, item) } }, uniquingKeysWith: { first, _ in first })
+        return ids.compactMap { byId[$0] }
     }
 
     // MARK: - Instant mix

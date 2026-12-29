@@ -274,6 +274,39 @@ struct BackendLyricSearch: Decodable, Sendable, Equatable {
     }
 }
 
+/// The kinds of item `GET /similar` can find neighbours for, as the
+/// backend spells them in its `type` parameter.
+///
+/// The backend also accepts `song`, but the app has no song-kind similar
+/// lookup — its screens ask for albums and artists only — so that case is
+/// not modelled.
+enum BackendSimilarType: String, Sendable {
+    case album
+    case artist
+}
+
+/// The backend's answer to `GET /similar`: the ids of the items its
+/// similarity engine ranked as closest to the one asked about, best match
+/// first, and how many that is.
+///
+/// The field names are capitalised because that is how the backend writes
+/// them; the coding keys translate. The answer always carries all three of
+/// the backend's id lists, but only the one the request's `type` named is
+/// filled — the song list arrives empty for every call the app makes, so it
+/// is read past rather than modelled. `Count` always agrees with the filled
+/// list, so the app reads the list and treats the count as confirmation.
+struct BackendSimilarItems: Decodable, Sendable, Equatable {
+    let matchingAlbumIDs: [String]
+    let matchingArtistIDs: [String]
+    let count: Int
+
+    private enum CodingKeys: String, CodingKey {
+        case matchingAlbumIDs = "MatchingAlbumIDs"
+        case matchingArtistIDs = "MatchingArtistIDs"
+        case count = "Count"
+    }
+}
+
 /// The backend and the account to speak as — every endpoint but `/ping`
 /// keys off the registered `userID`, so a request needs both halves.
 ///
@@ -787,6 +820,32 @@ final class JellyJamsBackend: Sendable {
             ]
         )
         return try JSONDecoder().decode(BackendLyricSearch.self, from: data)
+    }
+
+    // MARK: - Similar items
+
+    /// `GET /similar` — the ids of the items the backend's similarity engine
+    /// ranked as closest to `itemID`, best match first.
+    ///
+    /// The kind travels as the backend spells it in its `type` parameter, and
+    /// `limit` caps how many neighbours the engine returns. The answer is ids
+    /// only — like the queue-extension endpoints — so the caller resolves them
+    /// through the user's own Jellyfin server; the backend has already filtered
+    /// the account's bans out of the list. An empty answer is not an error:
+    /// the engine may not have finished its initial scan, or there may truly
+    /// be no matches.
+    func similar(userID: String, itemID: String, type: BackendSimilarType, limit: Int) async throws -> BackendSimilarItems {
+        let data = try await perform(
+            .get,
+            path: "similar",
+            queryItems: [
+                URLQueryItem(name: "userID", value: userID),
+                URLQueryItem(name: "itemID", value: itemID),
+                URLQueryItem(name: "type", value: type.rawValue),
+                URLQueryItem(name: "limit", value: String(limit)),
+            ]
+        )
+        return try JSONDecoder().decode(BackendSimilarItems.self, from: data)
     }
 
     // MARK: - The request plumbing

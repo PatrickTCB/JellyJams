@@ -1122,4 +1122,77 @@ final class JellyJamsBackendTests: XCTestCase {
         XCTAssertEqual(answer.matchingTrackIDs, ["lyric-1", "lyric-2"])
         XCTAssertEqual(answer.count, 2)
     }
+
+    // MARK: - Similar items
+
+    /// `/similar` is a GET whose account, item, kind and cap ride the query
+    /// string, answered with the ids of the neighbours the similarity engine
+    /// ranked closest, best match first. The app resolves the ids through the
+    /// user's own server, so a drift on either side would empty the
+    /// suggestion rows without an error anyone sees.
+    func testSimilarSendsTheItemKindAndLimitAndReadsTheNeighbours() async throws {
+        let recorder = RequestRecorder()
+        URLProtocolStub.handler = { request in
+            recorder.record(request)
+            let response = try XCTUnwrap(
+                HTTPURLResponse(
+                    url: try XCTUnwrap(request.url),
+                    statusCode: 200,
+                    httpVersion: nil,
+                    headerFields: ["Content-Type": "application/json"]
+                )
+            )
+            return (response, Data(#"{"MatchingTrackIDs":[],"MatchingAlbumIDs":["album-1","album-2"],"MatchingArtistIDs":[],"Count":2}"#.utf8))
+        }
+
+        let answer = try await TestFixtures.stubbedBackend().similar(
+            userID: "user-id",
+            itemID: "item-id",
+            type: .album,
+            limit: 5
+        )
+
+        let request = try XCTUnwrap(recorder.all.first)
+        XCTAssertEqual(request.method, "GET")
+        XCTAssertEqual(request.path, "/similar")
+        XCTAssertEqual(request.value(for: "userID"), "user-id")
+        XCTAssertEqual(request.value(for: "itemID"), "item-id")
+        XCTAssertEqual(request.value(for: "type"), "album")
+        XCTAssertEqual(request.value(for: "limit"), "5")
+        XCTAssertTrue(request.body.isEmpty)
+        XCTAssertEqual(answer.matchingAlbumIDs, ["album-1", "album-2"])
+        XCTAssertEqual(answer.matchingArtistIDs, [])
+        XCTAssertEqual(answer.count, 2)
+    }
+
+    /// The artist kind reads the artist list out of the same answer shape —
+    /// the album list arrives empty for it, and the two are not interchangeable.
+    func testSimilarForArtistsReadsTheArtistList() async throws {
+        let recorder = RequestRecorder()
+        URLProtocolStub.handler = { request in
+            recorder.record(request)
+            let response = try XCTUnwrap(
+                HTTPURLResponse(
+                    url: try XCTUnwrap(request.url),
+                    statusCode: 200,
+                    httpVersion: nil,
+                    headerFields: ["Content-Type": "application/json"]
+                )
+            )
+            return (response, Data(#"{"MatchingTrackIDs":[],"MatchingAlbumIDs":[],"MatchingArtistIDs":["artist-1"],"Count":1}"#.utf8))
+        }
+
+        let answer = try await TestFixtures.stubbedBackend().similar(
+            userID: "user-id",
+            itemID: "item-id",
+            type: .artist,
+            limit: 20
+        )
+
+        let request = try XCTUnwrap(recorder.all.first)
+        XCTAssertEqual(request.value(for: "type"), "artist")
+        XCTAssertEqual(answer.matchingArtistIDs, ["artist-1"])
+        XCTAssertEqual(answer.matchingAlbumIDs, [])
+        XCTAssertEqual(answer.count, 1)
+    }
 }

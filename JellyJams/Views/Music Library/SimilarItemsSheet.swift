@@ -11,9 +11,15 @@ import SwiftUI
 /// outside the `List`, so every tile's own menu works. It also has room for a
 /// much larger sample than an inline row's three to five tiles.
 ///
-/// Each presentation fetches afresh: Jellyfin's similar endpoints return a new
-/// random sample per call, and opening the sheet is an explicit "show me"
-/// action, so a fresh sample is the point rather than a bug.
+/// Each presentation fetches afresh: the lookup may be served by Jellyfin's
+/// similar endpoints, which return a new random sample per call, and opening
+/// the sheet is an explicit "show me" action, so a fresh sample is the point
+/// rather than a bug.
+///
+/// The suggestions come from the Jelly Jams Backend's `/similar` endpoint
+/// when a valid connection exists, falling back to Jellyfin's own similar
+/// endpoints when there is none or the backend cannot answer — the same
+/// arrangement ``SimilarItemsSection`` has.
 struct SimilarItemsSheet: View {
     let kind: LibraryRepository.SimilarKind
     let item: BaseItemDto
@@ -23,11 +29,25 @@ struct SimilarItemsSheet: View {
     private static let fetchLimit = 20
 
     @Environment(SessionStore.self) private var session
+    @Environment(PreferencesStore.self) private var preferences
     @Environment(LibraryNavigator.self) private var navigator
     @Environment(\.dismiss) private var dismiss
     @State private var loader = LoadableModel<[BaseItemDto]>([])
 
     private var suggestions: [BaseItemDto] { loader.value }
+
+    /// The backend to ask for suggestions first — nil unless the connection
+    /// is valid (a registration on the books, a signed-in account and a saved
+    /// address), which leaves the lookup with Jellyfin alone. A backend that
+    /// cannot answer falls back to Jellyfin inside the repository.
+    private var backendDestination: BackendDestination? {
+        guard preferences.isBackendConfigured else { return nil }
+        return BackendDestination(
+            address: preferences.jellyJamsBackendAddress,
+            deviceInfo: session.deviceInfo,
+            userID: session.currentUser?.id
+        )
+    }
 
     var body: some View {
         NavigationStack {
@@ -67,7 +87,7 @@ struct SimilarItemsSheet: View {
                     ContentUnavailableView {
                         Label("No \(kind.title)", systemImage: "rectangle.on.rectangle")
                     } description: {
-                        Text("Jellyfin didn’t find anything similar to “\(item.displayName)”.")
+                        Text("Nothing similar to “\(item.displayName)” was found.")
                     }
                 }
             }
@@ -90,7 +110,7 @@ struct SimilarItemsSheet: View {
 
     private func load() async {
         await loader.load {
-            try await session.library.similarItems(kind, to: item, limit: Self.fetchLimit)
+            try await session.library.similarItems(kind, to: item, limit: Self.fetchLimit, backend: backendDestination)
         }
     }
 }

@@ -1,7 +1,9 @@
 import SwiftUI
 
 /// "Similar Albums" / "Similar Artists" at the foot of a detail screen: one row
-/// of tiles the server picked as close to what you are looking at.
+/// of tiles picked as close to what you are looking at — by the Jelly Jams
+/// Backend's similarity engine when a valid connection exists, by Jellyfin
+/// itself otherwise, and again whenever the backend cannot answer.
 ///
 /// The row is sized to the space it is given rather than to the device, so a
 /// narrow Split View column gets the iPhone treatment instead of the iPad one.
@@ -51,11 +53,11 @@ struct SimilarItemsSection: View {
     @Environment(PreferencesStore.self) private var preferences
     @Environment(LibraryNavigator.self) private var navigator
     @State private var loader = LoadableModel<[BaseItemDto]>([])
-    /// The `item`+`count` the current suggestions were fetched for. Jellyfin's
-    /// "similar" endpoint returns a fresh random sample on every call, so
-    /// re-running the load when nothing has actually changed — which `task`
-    /// does each time this row scrolls back on screen — would swap the tiles
-    /// out from under the user (and cancel a tap that was landing on one).
+    /// The `item`+`count`+source the current suggestions were fetched for.
+    /// Jellyfin's "similar" endpoint returns a fresh random sample on every
+    /// call, so re-running the load when nothing has actually changed — which
+    /// `task` does each time this row scrolls back on screen — would swap the
+    /// tiles out from under the user (and cancel a tap that was landing on one).
     @State private var loadedKey: LoadKey?
 
     private var similar: [BaseItemDto] { loader.value }
@@ -133,13 +135,29 @@ struct SimilarItemsSection: View {
         )
     }
 
-    /// Reloading is driven by the item *and* the count, so rotating an iPad
-    /// from three tiles to five fetches the two that were never asked for.
-    private var loadKey: LoadKey { LoadKey(itemId: item.id, count: count) }
+    /// Reloading is driven by the item, the count, and the source asked, so
+    /// rotating an iPad from three tiles to five fetches the two that were
+    /// never asked for, and a backend registration that arrives or is torn
+    /// down re-fetches from the source that now applies.
+    private var loadKey: LoadKey { LoadKey(itemId: item.id, count: count, usesBackend: backendDestination != nil) }
 
     private struct LoadKey: Equatable {
         let itemId: String?
         let count: Int?
+        let usesBackend: Bool
+    }
+
+    /// The backend to ask for suggestions first — nil unless the connection
+    /// is valid (a registration on the books, a signed-in account and a saved
+    /// address), which leaves the lookup with Jellyfin alone. A backend that
+    /// cannot answer falls back to Jellyfin inside the repository.
+    private var backendDestination: BackendDestination? {
+        guard preferences.isBackendConfigured else { return nil }
+        return BackendDestination(
+            address: preferences.jellyJamsBackendAddress,
+            deviceInfo: session.deviceInfo,
+            userID: session.currentUser?.id
+        )
     }
 
     private func load() async {
@@ -147,7 +165,7 @@ struct SimilarItemsSection: View {
         let key = loadKey
         guard key != loadedKey else { return }
         await loader.load {
-            try await session.library.similarItems(kind, to: item, limit: count)
+            try await session.library.similarItems(kind, to: item, limit: count, backend: backendDestination)
         }
         if !Task.isCancelled {
             loadedKey = key
