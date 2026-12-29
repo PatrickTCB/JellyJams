@@ -12,6 +12,13 @@ import SwiftUI
 /// while it is still running — a suggestion row is not worth a spinner, and an
 /// empty one is worse than none. Callers can include it unconditionally, the
 /// way ``GenreChips`` is included.
+///
+/// The album screen offers the same lookup as ``SimilarItemsSheet`` instead:
+/// its track `List` carries a selection context menu that acts on the whole
+/// list, and right-clicking an inline tile raises that menu rather than the
+/// tile's own — a `List`-level menu wins over inner views' menus, and no row
+/// modifier changes that. There the suggestions sit behind a button that opens
+/// a sheet, outside the `List` entirely.
 struct SimilarItemsSection: View {
     let kind: LibraryRepository.SimilarKind
     let item: BaseItemDto
@@ -76,17 +83,14 @@ struct SimilarItemsSection: View {
         Group {
             if !similar.isEmpty {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text(title)
+                    Text(kind.title)
                         .font(.title2.bold())
                     LazyVGrid(columns: columns, alignment: .leading, spacing: 16) {
                         ForEach(similar) { suggestion in
-                            // A plain Button rather than a NavigationLink: this grid
-                            // renders inside a single `List` row on the album
-                            // screen, where a `List` gives every
-                            // NavigationLink the whole-row treatment (one collapsed
-                            // tap target, plus a disclosure chevron per tile on
-                            // iOS). ``LibraryNavigator`` pushes imperatively, which
-                            // also survives this row reloading its contents.
+                            // A plain Button pushing through ``LibraryNavigator``:
+                            // the push is an imperative append to the stack's
+                            // path, which survives this row reloading its
+                            // contents mid-tap.
                             Button {
                                 navigator.open(suggestion)
                             } label: {
@@ -95,6 +99,7 @@ struct SimilarItemsSection: View {
                             .buttonStyle(.plain)
                             .itemContextMenu(for: suggestion)
                             .remoteFocusWrapItem(onWrapDown)
+                            .focusable()
                         }
                     }
                 }
@@ -114,13 +119,6 @@ struct SimilarItemsSection: View {
         }
         .onChange(of: similar.isEmpty, initial: true) { _, empty in
             onHasContentChange?(!empty)
-        }
-    }
-
-    private var title: String {
-        switch kind {
-        case .albums: "Similar Albums"
-        case .artists: "Similar Artists"
         }
     }
 
@@ -153,6 +151,18 @@ struct SimilarItemsSection: View {
         }
         if !Task.isCancelled {
             loadedKey = key
+        }
+    }
+}
+
+extension LibraryRepository.SimilarKind {
+    /// The heading for this lookup — "Similar Albums" / "Similar Artists" —
+    /// shared by the inline row (``SimilarItemsSection``) and the sheet
+    /// (``SimilarItemsSheet``).
+    var title: String {
+        switch self {
+        case .albums: "Similar Albums"
+        case .artists: "Similar Artists"
         }
     }
 }

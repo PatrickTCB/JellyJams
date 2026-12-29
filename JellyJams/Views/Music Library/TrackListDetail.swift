@@ -14,20 +14,20 @@ struct TrackListDetail: View {
     /// their own, don't grow an empty section.
     var showsGenres = false
     /// Opt-in for the same reason: Jellyfin has no "similar playlists" notion,
-    /// only `/Albums/{id}/Similar`.
+    /// only `/Albums/{id}/Similar`. Shows a Similar Albums button — in the
+    /// toolbar, or the header's action row on tvOS, where the remote cannot
+    /// reach toolbar items — that opens ``SimilarItemsSheet``.
     var showsSimilarAlbums = false
     var downloaded = false
     
     @Environment(SessionStore.self) private var session
+    @Environment(PreferencesStore.self) private var preferences
     @Environment(LibraryCache.self) private var cache
     @Environment(LibraryNavigator.self) private var navigator
     @Environment(DownloadStore.self) private var downloads
     @Environment(PlaylistStore.self) private var playlistStore
     @Environment(PlaybackRouter.self) private var playbackRouter
     @State private var loader = LoadableModel<[BaseItemDto]>([])
-    /// Measured here rather than inside the row so the suggestion row can
-    /// render nothing when it has nothing, and still know how much to ask for.
-    @State private var contentWidth: CGFloat = 0
     /// The selected rows — playlist entries keyed by entry id
     /// (`playlistItemID`), which stays unique even when the same song is in
     /// the playlist twice; album rows by track id. Selection exists on every
@@ -42,9 +42,8 @@ struct TrackListDetail: View {
     @State private var isReplayingMoves = false
     /// The remote's wrap-to-top focus target: the header's Play button.
     @FocusState private var isTopFocused: Bool
-    /// Whether the similar row rendered tiles — it loads its own contents,
-    /// and the focus wrap needs to know what the page's bottom section is.
-    @State private var similarHasContent = false
+    /// Whether the Similar Albums sheet is up.
+    @State private var isShowingSimilarAlbums = false
     /// A press event for the Remove button's haptic — the queue's Clear
     /// arrangement.
     @State private var removePresses = 0
@@ -96,26 +95,6 @@ struct TrackListDetail: View {
                     #endif
                 }
             }
-
-            if showsSimilarAlbums {
-                // No wrapper view here: `listRowInsets` and `listRowSeparator`
-                // only apply to a row's top-level view, so a stack around this
-                // would swallow both and the row would keep its default insets
-                // and separator.
-                SimilarItemsSection(
-                    kind: .albums,
-                    item: headerItem,
-                    availableWidth: contentWidth,
-                    maxTileWidth: similarTileMaxWidth,
-                    contentInsets: EdgeInsets(top: 16, leading: 16, bottom: 16, trailing: 16),
-                    onHasContentChange: { similarHasContent = $0 },
-                    onWrapDown: focusBottom == .similar ? { isTopFocused = true } : nil
-                )
-                .listRowInsets(EdgeInsets())
-                #if !os(tvOS)
-                .listRowSeparator(.hidden)
-                #endif
-            }
         }
         .listStyle(.plain)
         #if !os(tvOS)
@@ -146,6 +125,12 @@ struct TrackListDetail: View {
                 url: downloaded ? nil : session.library.artworkURL(for: headerItem),
                 localURL: downloads.localArtworkURL(for: headerItem)
             )
+        }
+        // The similar lookup lives behind a button rather than inline in this
+        // List: the List's selection context menu would swallow the suggestion
+        // tiles' own menus (see ``SimilarItemsSheet``).
+        .sheet(isPresented: $isShowingSimilarAlbums) {
+            SimilarItemsSheet(kind: .albums, item: headerItem)
         }
         #if os(iOS)
         // The reordering API's container: rows marked `.reorderable()` (the
@@ -194,7 +179,6 @@ struct TrackListDetail: View {
                 )
             }
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { contentWidth = $0 }
         #if !os(tvOS)
         // tvOS renders the navigation title as a large heading over the
         // content — a second copy of the name the header already shows.
@@ -238,6 +222,17 @@ struct TrackListDetail: View {
                     .help(session.serverReachable
                         ? "Check this playlist for new songs"
                         : "Connect to your server to check this playlist for new songs")
+                }
+            }
+            // An explicit button rather than an inline row: this List's
+            // selection context menu would swallow the suggestion tiles' own
+            // menus, so the lookup lives in a sheet (``SimilarItemsSheet``).
+            if showsSimilarAlbums && preferences.showsSimilarItems {
+                ToolbarItem {
+                    Button { isShowingSimilarAlbums = true } label: {
+                        Label("Similar Albums", systemImage: "rectangle.stack")
+                    }
+                    .help("Find albums similar to “\(headerItem.displayName)”")
                 }
             }
             #endif
@@ -367,32 +362,18 @@ struct TrackListDetail: View {
     }
 
     /// The page's bottom-most focus section, where a down press wraps back to
-    /// the header's controls. The similar row reports whether it rendered;
-    /// genres only exist when the item carries any.
+    /// the header's controls. Genres only exist when the item carries any.
     private var focusBottom: FocusBottom {
-        if similarHasContent { return .similar }
         if showsGenres && !headerItem.genreRefs.isEmpty { return .genres }
         return .tracks
     }
 
-    private enum FocusBottom { case tracks, genres, similar }
+    private enum FocusBottom { case tracks, genres }
 
     // MARK: - Header
 
-    /// The header cover's width in the side-by-side layout — the reference
-    /// the macOS suggestion-tile cap is derived from.
+    /// The header cover's width in the side-by-side layout.
     private static let headerArtworkWidth: CGFloat = 180
-
-    /// macOS only: suggestion tiles stop growing at 80% of the header cover,
-    /// so the row reads as suggestions instead of outweighing the album the
-    /// page is about. Other platforms keep the full-width flexible tiles.
-    private var similarTileMaxWidth: CGFloat? {
-        #if os(macOS)
-        Self.headerArtworkWidth * ArtworkImage.sizeMultiplier * 0.8
-        #else
-        nil
-        #endif
-    }
 
     private var header: some View {
         ViewThatFits(in: .horizontal) {
@@ -505,6 +486,13 @@ struct TrackListDetail: View {
             }
             .buttonStyle(.bordered)
             .help("Refresh")
+            if showsSimilarAlbums && preferences.showsSimilarItems {
+                Button { isShowingSimilarAlbums = true } label: {
+                    Image(systemName: "rectangle.on.rectangle")
+                }
+                .buttonStyle(.bordered)
+                .help("Similar Albums")
+            }
             #endif
         }
     }
