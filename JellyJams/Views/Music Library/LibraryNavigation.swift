@@ -3,15 +3,15 @@ import SwiftUI
 /// Owns the push stack for one navigation column and opens library items and
 /// genres by appending to it.
 ///
-/// The suggestion tiles in ``SimilarItemsSection`` and the chips in
-/// ``GenreChips`` open items through this rather than a `NavigationLink`. Both
-/// sit inside a single `List` row on the album screen, and a
-/// `List` gives every `NavigationLink` in a row the whole-row treatment —
-/// collapsing a grid of them into one tap target and, on iOS, stamping each
-/// tile with a disclosure chevron. A plain `Button` calling ``open(_:)`` gets
-/// none of that, and because the push is an imperative edit to ``path`` it also
-/// survives the row reloading its contents (which would otherwise cancel a
-/// `NavigationLink` mid-tap).
+/// The chips in ``GenreChips`` and the suggestion tiles in
+/// ``SimilarItemsSection`` and ``SimilarItemsSheet`` open items through this
+/// rather than a `NavigationLink`. The chips sit inside a single `List` row on
+/// the album screen, where a `List` gives every `NavigationLink` in a row the
+/// whole-row treatment — collapsing a flow of them into one tap target and, on
+/// iOS, stamping each chip with a disclosure chevron. A plain `Button` calling
+/// ``open(_:)`` gets none of that, and because the push is an imperative edit
+/// to ``path`` it also survives the content reloading beneath it (which would
+/// otherwise cancel a `NavigationLink` mid-tap).
 @MainActor
 @Observable
 final class LibraryNavigator {
@@ -73,8 +73,8 @@ final class ShellNavigators {
 /// ``View/libraryNavigationDestinations(navigator:)``. The stack alone is not
 /// enough: on macOS, inside the sidebar-adaptable `TabView`, environment set
 /// on the stack never reaches the pushed screens — the album, playlist, artist
-/// and genre pages whose ``SimilarItemsSection``, ``GenreChips`` and row menus
-/// push through it.
+/// and genre pages whose ``SimilarItemsSection``, ``SimilarItemsSheet``,
+/// ``GenreChips`` and row menus push through it.
 struct LibraryNavigationStack<Root: View>: View {
     var hostedSections: [LibrarySection] = []
     @Bindable var navigator: LibraryNavigator

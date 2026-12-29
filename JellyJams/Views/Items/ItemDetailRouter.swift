@@ -55,13 +55,15 @@ extension View {
     /// the navigator (``TrackListDetail``, ``TrackRow``, ``ItemContextMenu``),
     /// which `@Environment` resolves as soon as a view renders.
     ///
-    /// ``SimilarItemsSection`` and ``GenreChips`` push through it rather than
-    /// through a `NavigationLink`: both sit inside a single `List` row on the
-    /// album screen (``TrackListDetail``), and a `List` turns any row that
-    /// contains a `NavigationLink` into one tap target — so a whole grid or
-    /// flow of them collapses into a single button that opens whichever link
-    /// is last (and, on iOS, each gets a disclosure chevron). A plain `Button`
-    /// that appends to the path gets none of that treatment.
+    /// The chips in ``GenreChips`` and the tiles in ``SimilarItemsSection``
+    /// and ``SimilarItemsSheet`` push through it as plain `Button`s rather
+    /// than `NavigationLink`s. The chips sit inside a single `List` row on the
+    /// album screen (``TrackListDetail``), where a `List` turns any row that
+    /// contains a `NavigationLink` into one tap target — a whole flow of them
+    /// collapses into a single button that opens whichever link is last (and,
+    /// on iOS, each gets a disclosure chevron). The imperative append also
+    /// survives the content reloading beneath a tap, which a `NavigationLink`
+    /// would not.
     func libraryNavigationDestinations(navigator: LibraryNavigator) -> some View {
         navigationDestination(for: BaseItemDto.self) {
             ItemDetailRouter(item: $0)

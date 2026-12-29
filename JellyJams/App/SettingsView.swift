@@ -118,7 +118,7 @@ struct SettingsView: View {
             } header: {
                 Text("Library")
             } footer: {
-                Text("Suggests similar music at the foot of album and artist screens.")
+                Text("Suggests similar music on artist screens, and behind a Similar Albums button on album screens.")
             }
 
             Section {

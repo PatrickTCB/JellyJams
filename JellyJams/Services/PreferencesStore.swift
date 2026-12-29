@@ -74,10 +74,11 @@ final class PreferencesStore {
 
     /// Whether album and artist screens look up similar music.
     ///
-    /// This gates the request, not just the row: with it off the
-    /// ``SimilarItemsSection`` never appears, so its `task` never runs and
-    /// Jellyfin is never asked. Someone turning this off to keep their server
-    /// quiet gets exactly that.
+    /// This gates the request, not just the UI: with it off the artist
+    /// screen's ``SimilarItemsSection`` never appears, so its `task` never
+    /// runs, and the album screen's Similar Albums button is hidden, so its
+    /// ``SimilarItemsSheet`` never opens — Jellyfin is never asked. Someone
+    /// turning this off to keep their server quiet gets exactly that.
     var showsSimilarItems: Bool {
         didSet { defaults.set(showsSimilarItems, forKey: Key.showsSimilarItems) }
     }
