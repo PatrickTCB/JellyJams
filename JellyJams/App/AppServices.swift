@@ -191,7 +191,7 @@ final class AppServices {
             player.configure(queueExtender: queueExtender)
         }
         #if os(iOS)
-        CarPlayController.shared.configure(session: session, player: player, downloads: downloads, pinnedItems: pinnedItems, handover: handover)
+        CarPlayController.shared.configure(session: session, player: player, downloads: downloads, pinnedItems: pinnedItems, handover: handover, favourites: favourites, bans: bans)
         #endif
 
         if signedIn {

@@ -22,6 +22,15 @@ final class CarPlayController: NSObject {
     private var downloads: DownloadStore?
     private var pinnedItems: PinnedItemsStore?
     private weak var handover: HandoverService?
+    private var favourites: FavouriteStore?
+    private var bans: BanStore?
+
+    /// The custom buttons currently installed on the system Now Playing
+    /// template. Strong references keep the buttons alive for as long as the
+    /// template displays them; cleared on disconnect along with the
+    /// template's button array.
+    private var nowPlayingBanButton: CPNowPlayingImageButton?
+    private var nowPlayingFavouriteButton: CPNowPlayingImageButton?
 
     /// The Home tab's list and the observations that keep it current. All
     /// belong to one CarPlay connection: the template is rebuilt on every
@@ -44,12 +53,14 @@ final class CarPlayController: NSObject {
     /// Captures the app's service objects. Called from the SwiftUI app; the
     /// references are read lazily by the handlers, so a template can be built
     /// before or after this runs.
-    func configure(session: SessionStore, player: PlayerController, downloads: DownloadStore, pinnedItems: PinnedItemsStore, handover: HandoverService) {
+    func configure(session: SessionStore, player: PlayerController, downloads: DownloadStore, pinnedItems: PinnedItemsStore, handover: HandoverService, favourites: FavouriteStore, bans: BanStore) {
         self.session = session
         self.player = player
         self.downloads = downloads
         self.pinnedItems = pinnedItems
         self.handover = handover
+        self.favourites = favourites
+        self.bans = bans
         // Sign-in can happen while the car is attached. Rebuild the tabs
         // with this account's permissions, just as on a fresh connection.
         installRootTemplate()
@@ -71,6 +82,7 @@ final class CarPlayController: NSObject {
         connectionObservations = []
         interfaceController.setRootTemplate(rootTemplate(), animated: false, completion: nil)
         observePinnedItems()
+        installNowPlayingButtons()
         if let player {
             connectionObservations.append(Task { [weak self] in
                 for await message in Observations({ player.errorMessage }) {
@@ -88,6 +100,9 @@ final class CarPlayController: NSObject {
             connectionObservations = []
             presentedAlert = nil
             pendingAlerts = []
+            nowPlayingBanButton = nil
+            nowPlayingFavouriteButton = nil
+            CPNowPlayingTemplate.shared.updateNowPlayingButtons([])
         }
     }
 
@@ -601,6 +616,87 @@ final class CarPlayController: NSObject {
         let nowPlaying = CPNowPlayingTemplate.shared
         if interfaceController.topTemplate !== nowPlaying {
             interfaceController.pushTemplate(nowPlaying, animated: true, completion: nil)
+        }
+    }
+
+    // MARK: - Now Playing buttons
+
+    /// Installs the Ban and Favourite buttons on the system Now Playing
+    /// template. The buttons live on the shared template, so they appear
+    /// whenever CarPlay shows Now Playing — whether pushed from a row tap or
+    /// opened via the system's own Now Playing button.
+    ///
+    /// Ban sends the current song's id straight to the backend — no submenu,
+    /// since a car screen mid-drive is no place for a dropdown. Favourite
+    /// flips the current track's heart through the player, the same path the
+    /// lock-screen heart takes. Both stand down when there is no current
+    /// track, and Ban additionally stands down when the backend cannot take
+    /// bans (``BanStore/canBan``).
+    ///
+    /// The button image is set at creation and cannot be changed afterwards,
+    /// so ``updateNowPlayingButtons()`` rebuilds both buttons whenever the
+    /// favourite state, current track, or ban availability changes — the
+    /// heart icon swaps between `heart` and `heart.fill` to match the rest
+    /// of the app.
+    private func installNowPlayingButtons() {
+        guard let player, let bans, interfaceController != nil else { return }
+
+        updateNowPlayingButtons()
+
+        connectionObservations.append(Task { [weak self] in
+            for await _ in Observations({ player.isCurrentItemFavourite }) {
+                self?.updateNowPlayingButtons()
+            }
+        })
+        connectionObservations.append(Task { [weak self] in
+            for await _ in Observations({ player.currentItem?.id }) {
+                self?.updateNowPlayingButtons()
+            }
+        })
+        connectionObservations.append(Task { [weak self] in
+            for await _ in Observations({ bans.canBan }) {
+                self?.updateNowPlayingButtons()
+            }
+        })
+    }
+
+    /// Rebuilds the Now Playing buttons from the current player and backend
+    /// state and installs them on the shared template. Called on install and
+    /// again whenever an observed state changes, since a button's image is
+    /// fixed at creation.
+    private func updateNowPlayingButtons() {
+        guard let player, let bans else { return }
+
+        let banButton = CPNowPlayingImageButton(image: UIImage(systemName: "nosign") ?? UIImage()) { [weak self] _ in
+            self?.banCurrentSong()
+        }
+        banButton.isEnabled = bans.canBan && player.currentItem != nil
+
+        let heartImage = player.isCurrentItemFavourite ? "heart.fill" : "heart"
+        let favouriteButton = CPNowPlayingImageButton(image: UIImage(systemName: heartImage) ?? UIImage()) { [weak self] _ in
+            self?.player?.toggleFavourite()
+        }
+        favouriteButton.isEnabled = player.currentItem != nil
+
+        nowPlayingBanButton = banButton
+        nowPlayingFavouriteButton = favouriteButton
+        CPNowPlayingTemplate.shared.updateNowPlayingButtons([banButton, favouriteButton])
+    }
+
+    /// Bans the currently playing song — the "Ban song" option from the
+    /// phone's Ban submenu, collapsed to a single tap. The backend matches
+    /// the id against candidate songs when generating playlists; the current
+    /// queue is untouched, exactly as when the ban comes from the phone.
+    private func banCurrentSong() {
+        guard let player, let bans, let item = player.currentItem, let itemID = item.id else { return }
+        Task {
+            do {
+                try await bans.ban(itemIds: [itemID])
+                bans.presentBanOutcome(succeeded: true)
+            } catch where !error.isCancellation {
+                bans.presentBanOutcome(succeeded: false)
+                showAlert(error.userFacingMessage)
+            } catch {}
         }
     }
 
