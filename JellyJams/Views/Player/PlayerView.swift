@@ -1,7 +1,7 @@
 import SwiftUI
 import MediaPlayer
 import AVKit
-#if os(tvOS)
+#if os(iOS) || os(tvOS)
 import UIKit
 #endif
 
@@ -16,6 +16,10 @@ struct PlayerView: View {
     @Environment(LinkRouter.self) private var linkRouter
     @Environment(PlayerPresentation.self) private var playerPresentation
     @Environment(\.dismiss) private var dismiss
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    #endif
     #if !os(tvOS)
     @Environment(\.playbackInspectorPresented) private var inspectorPresented
     @Environment(\.playbackInspectorPanel) private var inspectorPanel
@@ -52,6 +56,17 @@ struct PlayerView: View {
     /// Whether the player is pushed onto a navigation stack rather than
     /// presented as a sheet or cover.
     private var isPushed: Bool { onNavigateDismiss != nil }
+
+    #if os(iOS)
+    /// Regular-width, compact-height layouts use the two-column player on
+    /// iPadOS. iPhones also use it with compact height, covering landscape
+    /// models whose width is compact as well as regular.
+    private var usesLandscapeLayout: Bool {
+        let compactHeight = verticalSizeClass == .compact
+        return (horizontalSizeClass == .regular && compactHeight)
+            || (UIDevice.current.userInterfaceIdiom == .phone && compactHeight)
+    }
+    #endif
 
     var body: some View {
         playerContent
@@ -98,7 +113,7 @@ struct PlayerView: View {
         #endif
     }
 
-    private var playerContent: some View {
+    @ViewBuilder private var playerContent: some View {
         #if os(tvOS)
         HStack(spacing: 24) {
             Spacer(minLength: 0)
@@ -139,7 +154,37 @@ struct PlayerView: View {
                 .ignoresSafeArea()
         )
         .remotePlayPause()
+        #elseif os(iOS)
+        if usesLandscapeLayout {
+            landscapePlayerContent
+        } else {
+            portraitPlayerContent
+        }
         #else
+        portraitPlayerContent
+        #endif
+    }
+
+    #if !os(tvOS)
+    /// The item metadata shared by the non-tvOS portrait and landscape layouts.
+    @ViewBuilder private var trackMetadata: some View {
+        VStack(spacing: 6) {
+            Text(surface.currentItem?.displayName ?? "Not Playing")
+                .font(.title2.bold())
+                .lineLimit(2)
+                .multilineTextAlignment(.center)
+            artistCredit(for: surface.currentItem)
+            if surface.isRemote, let device = handover.monitor?.device {
+                Text("Playing on \(device.name)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal)
+    }
+
+    private var portraitPlayerContent: some View {
         VStack(spacing: 24) {
             handle
             Spacer(minLength: 0)
@@ -149,20 +194,7 @@ struct PlayerView: View {
                 .shadow(color: .black.opacity(0.25), radius: 16, y: 8)
                 .padding(.horizontal)
 
-            VStack(spacing: 6) {
-                Text(surface.currentItem?.displayName ?? "Not Playing")
-                    .font(.title2.bold())
-                    .lineLimit(2)
-                    .multilineTextAlignment(.center)
-                artistCredit(for: surface.currentItem)
-                if surface.isRemote, let device = handover.monitor?.device {
-                    Text("Playing on \(device.name)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            }
-            .padding(.horizontal)
+            trackMetadata
 
             scrubber
             transport
@@ -173,8 +205,53 @@ struct PlayerView: View {
         .padding()
         .frame(minWidth: 360, minHeight: 520)
         .clearsInitialKeyboardFocus()
-        #endif
     }
+    #endif
+
+    #if os(iOS)
+    /// Size classes select this layout; geometry only divides the space it receives.
+    private var landscapePlayerContent: some View {
+        GeometryReader { geometry in
+            let horizontalPadding = 16.0
+            let columnSpacing = 24.0
+            let columnWidth = max(0, (geometry.size.width - (2 * horizontalPadding) - columnSpacing) / 2)
+            let columnHeight = max(0, geometry.size.height - (2 * horizontalPadding))
+
+            HStack(spacing: columnSpacing) {
+                VStack(spacing: 12) {
+                    Spacer(minLength: 0)
+
+                    artwork(for: surface.currentItem)
+                        .frame(maxWidth: min(420, columnWidth), maxHeight: min(420, columnHeight))
+                        .shadow(color: .black.opacity(0.25), radius: 16, y: 8)
+                        .padding(.horizontal)
+
+                    // Preserve the text's height and let the artwork yield on short screens.
+                    trackMetadata
+                        .layoutPriority(1)
+
+                    Spacer(minLength: 0)
+                }
+                .frame(width: columnWidth, height: columnHeight)
+
+                VStack(spacing: 24) {
+                    handle
+                    Spacer(minLength: 0)
+
+                    scrubber
+                    transport
+                    secondaryControls
+
+                    Spacer(minLength: 0)
+                }
+                .frame(width: columnWidth, height: columnHeight)
+            }
+            .padding(horizontalPadding)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clearsInitialKeyboardFocus()
+    }
+    #endif
 
     /// The cover, tappable when the track belongs to an album: it opens that
     /// album's page — even when the queue came from a playlist or a mix —
@@ -268,7 +345,7 @@ struct PlayerView: View {
         .padding(.horizontal)
         .remoteFocusSection()
         #else
-        VStack(spacing: 8) {
+        VStack(spacing: 4) {
             Slider(value: .constant(clock.currentTime), in: 0...max(clock.duration, 0.1))
                 .disabled(true)
             scrubberTimes
@@ -425,7 +502,7 @@ struct PlayerView: View {
                 // The volume belongs to the device actually playing; the
                 // space stays so the buttons keep their centring.
                 Color.clear
-                    .frame(minWidth: 80, maxWidth: 160)
+                    .frame(minWidth: 80, maxWidth: 160, maxHeight: 0)
                     .frame(maxWidth: .infinity, alignment: .trailing)
             } else {
                 VolumeSlider()
@@ -439,8 +516,16 @@ struct PlayerView: View {
         #endif
     }
 
+    private var secondaryButtonsSpacing: CGFloat {
+        #if os(iOS)
+        return usesLandscapeLayout ? 12 : 24
+        #else
+        return 24
+        #endif
+    }
+
     private var secondaryButtons: some View {
-        HStack(spacing: 24) {
+        HStack(spacing: secondaryButtonsSpacing) {
             #if os(iOS)
             // AirPlay routes this device's own audio session, so the picker
             // is mobile-only; it stands up whether or not something is playing.
