@@ -41,36 +41,44 @@ final class HomeModel {
     private(set) var latest = Latest()
     private(set) var mixtapes: [BaseItemDto] = []
     private(set) var recentHeading = RecentMusicHeading.random()
-    @ObservationIgnored private var historyRequest = UUID()
+    /// Identifies the reload in flight, so only the newest reload publishes:
+    /// one superseded mid-flight never writes its answers over the newer
+    /// one's. A reload that is merely cancelled still runs its fetches to the
+    /// end, so a refresh never abandons a section with stale data in it.
+    @ObservationIgnored private var reloadRequest = UUID()
 
-    /// A listen on another device only changes the most-played row, not the
-    /// pins, new releases or mixtapes.
-    func refreshHistory(using library: LibraryRepository) async {
+    /// Reloads every section — recent albums, frequently played albums and
+    /// the mixtape quick links — fetching them concurrently, and keeping the
+    /// last good data for any request that fails: a home screen with one stale
+    /// row is better than a home screen with an error in the middle of it.
+    func reload(using library: LibraryRepository, preferences: PreferencesStore) async {
         let request = UUID()
-        historyRequest = request
-        if let albums = try? await library.mostPlayedAlbums(limit: Self.latestLimit),
-           historyRequest == request, !Task.isCancelled {
-            latest.topAlbums = albums
+        reloadRequest = request
+        recentHeading = RecentMusicHeading.random(excluding: recentHeading)
+        let filter = preferences.playlistNameFilter(for: .mixtapePlaylists)
+        async let recent: [BaseItemDto]? = try? await library.latestItems(.albums, limit: Self.latestLimit)
+        async let top: [BaseItemDto]? = try? await library.mostPlayedAlbums(limit: Self.latestLimit)
+        async let tapes: [BaseItemDto]? = Self.mixtapes(nameFilter: filter, library: library)
+        let (recentAlbums, topAlbums, loadedMixtapes) = await (recent, top, tapes)
+        guard reloadRequest == request else { return }
+        if let recentAlbums { latest.recentAlbums = recentAlbums }
+        if let topAlbums { latest.topAlbums = topAlbums }
+        if filter == nil {
+            mixtapes = []
+        } else if let loadedMixtapes {
+            mixtapes = loadedMixtapes
         }
     }
 
-    /// Reloads every section, keeping the last good data when a request fails:
-    /// a home screen with one stale row is better than a home screen with an
-    /// error in the middle of it.
-    func reload(using library: LibraryRepository, preferences: PreferencesStore) async {
-        recentHeading = RecentMusicHeading.random(excluding: recentHeading)
-        async let history: Void = refreshHistory(using: library)
-        if let albums = try? await library.latestItems(.albums, limit: Self.latestLimit), !Task.isCancelled {
-            latest.recentAlbums = albums
-        }
-        await history
-        guard !Task.isCancelled else { return }
-        if let filter = preferences.playlistNameFilter(for: .mixtapePlaylists) {
-            if let loaded = try? await library.mixtapes(nameFilter: filter, limit: Self.mixtapeLimit) {
-                mixtapes = loaded
-            }
-        } else {
-            mixtapes = []
-        }
+    /// One section of a reload: the mixtape quick links, or nil when there is
+    /// no backend rule to split the playlists on — the caller then clears the
+    /// section — or when the request failed, in which case the caller keeps
+    /// the last good list.
+    private static func mixtapes(
+        nameFilter: PlaylistNameFilter?,
+        library: LibraryRepository
+    ) async -> [BaseItemDto]? {
+        guard let nameFilter else { return nil }
+        return try? await library.mixtapes(nameFilter: nameFilter, limit: Self.mixtapeLimit)
     }
 }

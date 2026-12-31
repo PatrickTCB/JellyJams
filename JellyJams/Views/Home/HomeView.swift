@@ -36,13 +36,21 @@ struct HomeView: View {
         // registering with a backend (or moving to one that names things
         // differently) updates the quick links without leaving the page.
         .task(id: cache.loadKey(preferences.playlistNameFilter(for: .mixtapePlaylists))) { await load() }
+        // A reported listen refreshes the page the same way a pull does:
+        // every section is fetched again, so nothing shown here stays stale.
         .onChange(of: cache.historyRevision) {
-            Task { await model.refreshHistory(using: session.library) }
+            Task { await load() }
         }
     }
 
+    /// One refresh, every section: the pins, mixtapes, recent and frequently
+    /// played albums are all fetched again — concurrently, so one slow
+    /// section never holds the others back — and every refresh of this page
+    /// leaves all of its data fresh.
     private func load() async {
-        await model.reload(using: session.library, preferences: preferences)
-        await pinnedItems.refresh(using: session.library)
+        async let sections: Void = model.reload(using: session.library, preferences: preferences)
+        async let pins: Void = pinnedItems.refresh(using: session.library)
+        await sections
+        await pins
     }
 }
