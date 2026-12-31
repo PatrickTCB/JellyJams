@@ -24,6 +24,11 @@ struct CollectionHeader: View {
     /// on tvOS so the remote's focus wrap has somewhere to land. Nil leaves
     /// the button unbound; other platforms never read it.
     var topFocus: FocusState<Bool>.Binding?
+    /// Opt-in: an ellipsis button in the action row that opens the item's own
+    /// context menu — the one its tile offers in the library grids
+    /// (``ItemContextMenuButton``). The artist page opts in; the downloaded
+    /// artist page keeps the offline menu its tiles use instead.
+    var showsContextMenuButton = false
 
     @Environment(SessionStore.self) private var session
     @Environment(DownloadStore.self) private var downloads
@@ -119,6 +124,15 @@ struct CollectionHeader: View {
                     .buttonStyle(.bordered)
 
                 FavouriteButton(item: item, size: .title2)
+
+                if showsContextMenuButton {
+                    ItemContextMenuButton(item: item, size: .title2)
+                        #if os(iOS)
+                        .buttonStyle(.borderless)
+                        #else
+                        .buttonStyle(.bordered)
+                        #endif
+                }
             }
             .disabled(session.isBrowseOnly)
             .padding(.top, 6)

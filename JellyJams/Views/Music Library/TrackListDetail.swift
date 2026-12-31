@@ -18,6 +18,12 @@ struct TrackListDetail: View {
     /// toolbar, or the header's action row on tvOS, where the remote cannot
     /// reach toolbar items — that opens ``SimilarItemsSheet``.
     var showsSimilarAlbums = false
+    /// Opt-in: an ellipsis button that opens the item's own context menu —
+    /// the one its tile offers in the library grids (``ItemContextMenuButton``)
+    /// — from the detail screen itself. In the toolbar, or the header's action
+    /// row on tvOS, where the remote cannot reach toolbar items. Albums opt
+    /// in; playlists and downloaded collections keep their own actions.
+    var showsContextMenuButton = false
     var downloaded = false
     
     @Environment(SessionStore.self) private var session
@@ -234,6 +240,9 @@ struct TrackListDetail: View {
                     }
                     .help("Find albums similar to “\(headerItem.displayName)”")
                 }
+            }
+            if showsContextMenuButton {
+                ToolbarItem { ItemContextMenuButton(item: headerItem) }
             }
             #endif
             if !session.isBrowseOnly && !selectedTracks.isEmpty {
@@ -479,6 +488,10 @@ struct TrackListDetail: View {
             // feature is hidden there — and with no Downloads section, no
             // downloaded collection ever opens to need its refresh either.
             FavouriteButton(item: headerItem)
+            if showsContextMenuButton {
+                ItemContextMenuButton(item: headerItem)
+                    .buttonStyle(.bordered)
+            }
             Button {
                 Task { await reload() }
             } label: {

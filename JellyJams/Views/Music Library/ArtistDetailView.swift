@@ -43,7 +43,8 @@ struct ArtistDetailView: View {
                     canPlay: !overview.playbackSample.isEmpty,
                     onPlay: { playbackRouter.surface.play(overview.playbackSample, source: artist) },
                     onShuffle: { playbackRouter.surface.play(overview.playbackSample, shuffled: true, source: artist) },
-                    topFocus: $isTopFocused
+                    topFocus: $isTopFocused,
+                    showsContextMenuButton: true
                 )
                 .remoteFocusSection()
 

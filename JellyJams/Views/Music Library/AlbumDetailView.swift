@@ -9,7 +9,8 @@ struct AlbumDetailView: View {
             subtitle: album.subtitleAlbumArtist,
             subtitleItem: artistItem,
             showsGenres: true,
-            showsSimilarAlbums: true
+            showsSimilarAlbums: true,
+            showsContextMenuButton: true
         )
     }
 

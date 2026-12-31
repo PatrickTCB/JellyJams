@@ -7,6 +7,68 @@ import SwiftUI
 struct ItemContextMenu: ViewModifier {
     let item: BaseItemDto
 
+    @Environment(\.offlineBrowsing) private var offlineBrowsing
+
+    func body(content: Content) -> some View {
+        ItemActionsMenu(item: item, trigger: .contextMenu) {
+            content
+                #if !os(tvOS)
+                // Drag to the queue or a playlist, ⌘C to copy — as a library item,
+                // and as text another app can paste. Genres stand down.
+                .libraryItemTransferable(item)
+                #endif
+                .loadPlaylistAccess(for: offlineBrowsing ? nil : item)
+        }
+    }
+}
+
+/// An ellipsis button that opens the same menu of actions as the item's tile
+/// context menu (``View/itemContextMenu(for:)``) — for the detail screens,
+/// where there is no tile to long-press. The menu's items and the
+/// presentations its actions raise are shared through ``ItemActionsMenu``,
+/// so the two entry points always offer exactly the same options.
+struct ItemContextMenuButton: View {
+    let item: BaseItemDto
+    #if os(macOS)
+    var size: Font = .title2
+    #else
+    var size: Font = .body
+    #endif
+
+    var body: some View {
+        ItemActionsMenu(item: item, trigger: .ellipsisButton) {
+            Image(systemName: "ellipsis")
+                .font(size)
+                .accessibilityLabel("More actions")
+        }
+        // A menu that behaves as a plain button, so a `buttonStyle` applied
+        // by the caller (a bordered one in a header's action row) reaches
+        // it — see `menuStyle(_:)`/`buttonStyle(_:)`.
+        .menuStyle(.button)
+        .help("More actions")
+    }
+}
+
+/// The shared machinery behind ``ItemContextMenu`` and
+/// ``ItemContextMenuButton``: the menu's items, the actions they perform, and
+/// the sheets and alerts those actions raise.
+///
+/// The trigger decides how the menu is presented: `.contextMenu` attaches it
+/// to `content` (long-press on iOS / iPadOS / tvOS, right-click on macOS),
+/// `.ellipsisButton` presents it from a `Menu` whose label is `content` (the
+/// ellipsis icon). The sheets and alerts attach to whatever hosts the menu
+/// either way — a menu is itself a presentation, so they cannot be attached
+/// inside its content.
+private struct ItemActionsMenu<Content: View>: View {
+    enum Trigger {
+        case contextMenu
+        case ellipsisButton
+    }
+
+    let item: BaseItemDto
+    let trigger: Trigger
+    @ViewBuilder let content: () -> Content
+
     @Environment(SessionStore.self) private var session
     @Environment(PlaybackRouter.self) private var playbackRouter
     @Environment(LibraryNavigator.self) private var navigator
@@ -34,15 +96,8 @@ struct ItemContextMenu: ViewModifier {
 
     private var isPlaylist: Bool { item.itemType == .playlist }
 
-    func body(content: Content) -> some View {
-        content
-            .contextMenu { menuItems }
-            #if !os(tvOS)
-            // Drag to the queue or a playlist, ⌘C to copy — as a library item,
-            // and as text another app can paste. Genres stand down.
-            .libraryItemTransferable(item)
-            #endif
-            .loadPlaylistAccess(for: offlineBrowsing ? nil : item)
+    var body: some View {
+        menuHost
             .sheet(isPresented: $isAddingToPlaylist) {
                 PlaylistSheet(source: .collection(item))
             }
@@ -76,6 +131,17 @@ struct ItemContextMenu: ViewModifier {
                 ItemShareDialog(item: item)
             }
             #endif
+    }
+
+    /// The menu, presented the way the trigger asks for: a context menu on
+    /// `content`, or a `Menu` whose label is `content`.
+    @ViewBuilder private var menuHost: some View {
+        switch trigger {
+        case .contextMenu:
+            content().contextMenu { menuItems }
+        case .ellipsisButton:
+            Menu { menuItems } label: { content() }
+        }
     }
 
     // MARK: - Menu
